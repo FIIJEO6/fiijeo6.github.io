@@ -1,9 +1,9 @@
-export const storageKey = 'linjian.notes.v2'
-export const previousStorageKey = 'linjian.notes.v1'
+export const storageKey = 'linjian.notes.v3'
+export const previousStorageKeys = ['linjian.notes.v2', 'linjian.notes.v1']
 export const backupFormat = 'linjian-notes'
 
 export function newNote(title = '', body = '', folder = '') {
-  return { id: crypto.randomUUID(), title, body, folder, updated: Date.now() }
+  return { id: crypto.randomUUID(), title, body, folder, tag: '', updated: Date.now() }
 }
 
 export function displayTitle(note) {
@@ -48,9 +48,22 @@ export function findNote(notes, reference, source) {
   return target ? resolve(target) ?? resolve(target.replace(/\.md$/i, '')) : undefined
 }
 
+export function normalizeTag(value) {
+  return value.normalize('NFC').trim().replace(/^#+/, '').trim().replace(/ +/g, ' ')
+}
+
+export function validTag(value) {
+  return typeof value === 'string' && value === normalizeTag(value) && value.length <= 40
+    && !/[\u0000-\u001f\u007f]/.test(value)
+}
+
+export function tagKey(value) {
+  return value?.toLowerCase() || ''
+}
+
 export function readLibrary(serialized) {
   const value = JSON.parse(serialized)
-  if (!value || value.format !== backupFormat || ![1, 2].includes(value.version)
+  if (!value || value.format !== backupFormat || ![1, 2, 3].includes(value.version)
       || !Array.isArray(value.notes) || !value.notes.every(isNote)
       || new Set(value.notes.map(note => note.id)).size !== value.notes.length) {
     throw new Error('备份格式无法识别')
@@ -60,32 +73,34 @@ export function readLibrary(serialized) {
       || new Set(folders).size !== folders.length) throw new Error('备份的文件夹结构无法识别')
   const known = new Set(['', ...folders])
   if (folders.some(path => !known.has(parentFolder(path)))
-      || (value.version === 2 && value.notes.some(note => !known.has(note.folder)))) {
+      || (value.version >= 2 && value.notes.some(note => !known.has(note.folder)))) {
     throw new Error('备份中有缺失的文件夹')
   }
+  if (value.version === 3 && value.notes.some(note => !validTag(note.tag))) throw new Error('备份包含无效标签')
   return {
     active: typeof value.active === 'string' ? value.active : null,
     folders,
-    notes: value.notes.map(({ id, title, body, updated, folder }) =>
-      ({ id, title, body, updated, folder: value.version === 1 ? '' : folder })),
+    notes: value.notes.map(({ id, title, body, updated, folder, tag }) =>
+      ({ id, title, body, updated, folder: value.version === 1 ? '' : folder, tag: value.version === 3 ? tag : '' })),
   }
 }
 
 export function serializeLibrary(library) {
-  return JSON.stringify({ format: backupFormat, version: 2, ...library }, null, 2)
+  return JSON.stringify({ format: backupFormat, version: 3, ...library }, null, 2)
 }
 
 export function mergeNotes(notes, incoming) {
-  const result = [...notes]
+  const result = notes.map(note => ({ ...note }))
   const ids = new Set(notes.map(note => note.id))
   const titles = new Map()
   function indexNote(note) {
     const path = JSON.stringify([note.folder, displayTitle(note)])
-    if (!titles.has(path)) titles.set(path, new Set())
-    titles.get(path).add(note.body)
+    if (!titles.has(path)) titles.set(path, new Map())
+    if (!titles.get(path).has(note.body)) titles.get(path).set(note.body, note)
   }
   for (const note of result) indexNote(note)
   const added = []
+  let updatedTags = 0
   for (const note of incoming) {
     const base = displayTitle(note)
     const copy = { ...note, title: base }
@@ -94,14 +109,21 @@ export function mergeNotes(notes, incoming) {
     while (bodiesAt(copy.title) && !bodiesAt(copy.title).has(note.body)) {
       copy.title = base + ' (' + suffix++ + ')'
     }
-    if (bodiesAt(copy.title)?.has(note.body)) continue
+    const identical = bodiesAt(copy.title)?.get(note.body)
+    if (identical) {
+      if (!identical.tag && copy.tag) {
+        identical.tag = copy.tag
+        updatedTags += 1
+      }
+      continue
+    }
     if (ids.has(copy.id)) copy.id = crypto.randomUUID()
     ids.add(copy.id)
     indexNote(copy)
     result.push(copy)
     added.push(copy)
   }
-  return { notes: result, added }
+  return { notes: result, added, updatedTags }
 }
 
 export function starterLibrary() {

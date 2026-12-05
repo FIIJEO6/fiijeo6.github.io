@@ -23,8 +23,12 @@
       <div class="creation"><button class="primary new" data-action="new"><span data-icon="plus"></span>新建笔记</button>
         <button class="button new-folder" data-action="new-folder" aria-label="新建文件夹" title="新建文件夹"><span data-icon="folder-plus"></span></button></div>
       <button class="view-link" data-action="graph" aria-pressed="false"><span data-icon="network"></span>关系图</button>
-      <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索标题或正文" aria-label="搜索笔记" autocomplete="off"></label>
-      <div class="library-heading"><strong>全部笔记</strong><span id="note-count"></span></div>
+      <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索笔记或标签" aria-label="搜索笔记" autocomplete="off"></label>
+      <section class="library-tags" id="library-tags" aria-labelledby="tags-heading" hidden>
+        <h2 id="tags-heading"><span data-icon="tag"></span>标签</h2>
+        <div class="tag-list" id="tag-list" role="group" aria-label="按标签筛选"></div>
+      </section>
+      <div class="library-heading"><strong id="notes-heading">全部笔记</strong><span id="note-count"></span></div>
       <nav id="notes" class="notes" aria-label="全部笔记"></nav>
       <div class="library-footer">
         <button class="button import" data-action="import"><span data-icon="upload"></span>导入文件</button>
@@ -46,7 +50,13 @@
         <div class="note-header">
           <input id="title" type="text" aria-label="笔记标题" autocomplete="off" maxlength="160" placeholder="未命名笔记">
           <div class="note-meta">
-            <span id="save-state" role="status"><span data-icon="check"></span><span>已保存</span></span>
+            <div class="note-state">
+              <span id="save-state" role="status"><span data-icon="check"></span><span>已保存</span></span>
+              <div class="note-tag-tools">
+                <button class="note-tag" id="note-tag" data-action="filter-note-tag" hidden><span data-icon="tag"></span><span id="note-tag-label"></span></button>
+                <button class="note-tag edit-tag" id="edit-tag" data-action="edit-tag"></button>
+              </div>
+            </div>
             <div class="modes" aria-label="查看方式">
               <button data-action="mode" data-mode="edit" aria-pressed="false"><span data-icon="pen"></span>编辑</button>
               <button data-action="mode" data-mode="split" aria-pressed="true"><span data-icon="columns"></span>分栏</button>

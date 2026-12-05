@@ -1,7 +1,8 @@
-import { backupFormat, displayTitle, findNote, markdownFilename, mergeNotes, newNote, notePath, parentFolder, previousStorageKey, readLibrary, serializeLibrary, starterLibrary, storageKey, validFolderName } from './model.mjs'
+import { backupFormat, displayTitle, findNote, markdownFilename, mergeNotes, newNote, normalizeTag, notePath, parentFolder, previousStorageKeys, readLibrary, serializeLibrary, starterLibrary, storageKey, tagKey, validFolderName, validTag } from './model.mjs'
 import { createGraph, graphData } from './graph.mjs'
 
 const icons = {
+  tag: '<path d="M20 13 13 20a2 2 0 0 1-3 0L3 13V4h9l8 6a2 2 0 0 1 0 3Z"/><circle cx="7.5" cy="8" r="1"/>',
   folder: '<path d="M3 19V5h6l2 3h10v11z"/>',
   'folder-plus': '<path d="M3 19V5h6l2 3h10v11zM12 11v5m-2.5-2.5h5"/>',
   network: '<path d="m6 7 11 2M5.5 9.5l4.8 7.3m7.9-5.7-5.3 6.1"/><circle cx="4.5" cy="7" r="2.5"/><circle cx="19" cy="9" r="2.5"/><circle cx="12" cy="19" r="2.5"/>',
@@ -42,6 +43,7 @@ const dialog = el('dialog')
 const markdownPreview = el('preview')
 let mode = mobile.matches ? 'edit' : 'split'
 const collapsedFolders = new Set()
+let selectedTag = ''
 let graphOpen = false
 let graphScope = 'all'
 let graphs
@@ -51,7 +53,8 @@ const collator = new Intl.Collator('zh-CN', { numeric: true })
 let loadError = false
 let library
 try {
-  const raw = localStorage.getItem(storageKey) ?? localStorage.getItem(previousStorageKey)
+  const raw = localStorage.getItem(storageKey)
+    ?? previousStorageKeys.map(key => localStorage.getItem(key)).find(value => value !== null)
   library = raw ? readLibrary(raw) : starterLibrary()
 } catch {
   loadError = true
@@ -141,13 +144,68 @@ function folderTree(foldersByParent, notesByFolder, path = '') {
   for (const note of notesByFolder.get(path) ?? []) fragment.append(noteButton(note))
   return fragment
 }
+function tagsInLibrary() {
+  const groups = new Map()
+  for (const note of library.notes) {
+    if (!note.tag) continue
+    const key = tagKey(note.tag)
+    if (!groups.has(key)) groups.set(key, { key, label: note.tag, count: 0 })
+    groups.get(key).count += 1
+  }
+  return [...groups.values()].sort((a, b) => collator.compare(a.label, b.label))
+}
+function refreshTags() {
+  const tags = tagsInLibrary()
+  if (selectedTag && !tags.some(tag => tag.key === selectedTag)) selectedTag = ''
+  el('library-tags').hidden = !tags.length
+  el('tag-list').replaceChildren(...[
+    { key: '', label: '全部', count: library.notes.length },
+    ...tags,
+  ].map(({ key, label, count }) => {
+    const button = document.createElement('button')
+    button.className = 'tag-filter'
+    button.dataset.action = 'filter-tag'
+    button.dataset.tag = key
+    button.title = label
+    button.setAttribute('aria-pressed', String(key === selectedTag))
+    button.innerHTML = '<span></span><small></small>'
+    button.firstElementChild.textContent = label
+    button.lastElementChild.textContent = count
+    return button
+  }))
+}
+function refreshNoteTag(note) {
+  const tag = note?.tag || ''
+  const chip = el('note-tag')
+  const edit = el('edit-tag')
+  chip.hidden = !tag
+  chip.title = tag ? '查看标签「' + tag + '」下的笔记' : ''
+  chip.setAttribute('aria-label', chip.title)
+  el('note-tag-label').textContent = tag
+  edit.innerHTML = tag ? iconMarkup('pen') : iconMarkup('tag') + '<span>添加标签</span>'
+  edit.title = tag ? '编辑标签' : '添加标签'
+  edit.setAttribute('aria-label', edit.title)
+}
+function filterByTag(key, fromNote = false) {
+  searchInput.value = ''
+  selectedTag = key
+  refreshList()
+  if (fromNote && mobile.matches) showLibrary(true, false)
+  const button = [...el('tag-list').children].find(item => item.dataset.tag === selectedTag)
+  button?.focus()
+}
+
 function refreshList() {
   const query = searchInput.value.trim().toLocaleLowerCase()
   const notes = [...library.notes].sort((a, b) => b.updated - a.updated)
-  el('note-count').textContent = library.notes.length
+  refreshTags()
+  el('notes-heading').textContent = selectedTag ? '标签笔记' : '全部笔记'
+  el('note-count').textContent = notes.length
   const rows = el('notes')
-  if (query) {
-    const matches = notes.filter(note => (notePath(note) + '\n' + note.body).toLocaleLowerCase().includes(query))
+  if (query || selectedTag) {
+    const matches = notes.filter(note => (!selectedTag || tagKey(note.tag) === selectedTag)
+      && (notePath(note) + '\n' + note.body + '\n' + note.tag).toLocaleLowerCase().includes(query))
+    el('note-count').textContent = matches.length
     rows.replaceChildren(...matches.map(note => noteButton(note, true)))
   } else {
     const foldersByParent = new Map()
@@ -166,7 +224,7 @@ function refreshList() {
   if (!rows.childNodes.length) {
     const message = document.createElement('p')
     message.className = 'no-notes'
-    message.textContent = query ? '没有匹配的笔记' : '还没有笔记'
+    message.textContent = query || selectedTag ? '没有匹配的笔记' : '还没有笔记'
     rows.append(message)
   }
 }
@@ -255,6 +313,7 @@ function render() {
   bodyInput.scrollTop = 0
   markdownPreview.scrollTop = 0
   refreshMeta(note)
+  refreshNoteTag(note)
   refreshList()
   updatePreview()
   setMode(mode)
@@ -289,6 +348,7 @@ function expandFolder(path) {
 function createNote(title, folder = '') {
   const note = newNote(title, '', folder)
   library.notes.unshift(note)
+  selectedTag = ''
   searchInput.value = ''
   if (mode === 'read') mode = mobile.matches ? 'edit' : 'split'
   selectNote(note)
@@ -309,6 +369,46 @@ function showDialog(title, contents) {
   dialog.innerHTML = '<header class="dialog-title"><h2 id="dialog-title">' + title + '</h2><button class="icon" data-action="close" aria-label="关闭">' + iconMarkup('x') + '</button></header>' + contents
   if (!dialog.open) dialog.showModal()
 }
+function editTagDialog() {
+  const note = activeNote()
+  if (!note) return
+  const suggestions = tagsInLibrary().map(({ label }) => '<option value="' + escapeHtml(label) + '"></option>').join('')
+  showDialog(note.tag ? '编辑标签' : '添加标签',
+    '<form id="tag-form" class="dialog-form"><label>标签名称<input name="tag" list="tag-suggestions" maxlength="40"'
+    + ' autocomplete="off" placeholder="例如：动态规划" value="' + escapeHtml(note.tag) + '"></label>'
+    + '<datalist id="tag-suggestions">' + suggestions + '</datalist><p class="form-error" role="status"></p>'
+    + '<div class="dialog-actions">' + (note.tag ? '<button class="button" type="button" data-action="remove-tag">移除标签</button>' : '')
+    + '<button class="primary" type="submit">保存标签</button></div></form>')
+  const form = el('tag-form')
+  const input = form.elements.namedItem('tag')
+  form.dataset.note = note.id
+  input.focus()
+  input.select()
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    const value = normalizeTag(input.value)
+    if (!value || !validTag(value)) {
+      form.querySelector('.form-error').textContent = '请输入标签名称。'
+      return
+    }
+    const existing = tagsInLibrary().find(tag => tag.key === tagKey(value))
+    updateTag(form.dataset.note, existing?.label || value)
+  })
+}
+function updateTag(id, tag) {
+  const note = library.notes.find(note => note.id === id)
+  dialog.close()
+  if (!note) return
+  note.tag = tag
+  save()
+  refreshList()
+  if (note.id === library.active) {
+    refreshNoteTag(note)
+    el('edit-tag').focus()
+  }
+  notify(tag ? '已保存标签「' + tag + '」' : '已移除标签')
+}
+
 function folderMenu(path) {
   dialogFolder = path
   showDialog('文件夹操作', '<p class="dialog-context">' + escapeHtml(path) + '</p><div class="dialog-options">'
@@ -451,16 +551,18 @@ async function importFiles(files) {
   const addedFolders = library.folders.length - previousFolderCount
   library.notes = merged.notes
   if (merged.added.length) {
+    selectedTag = ''
     searchInput.value = ''
     selectNote(merged.added[0])
-  } else if (addedFolders) {
+  } else if (addedFolders || merged.updatedTags) {
     save()
     render()
   }
   const result = merged.added.length || addedFolders
     ? '已导入 ' + merged.added.length + ' 篇笔记' + (addedFolders ? '、' + addedFolders + ' 个文件夹' : '')
     : '没有新增笔记'
-  notify(result + (failed.length ? '，无法导入：' + failed.join('、') : ''))
+  notify(result + (merged.updatedTags ? '，已补充 ' + merged.updatedTags + ' 个标签' : '')
+    + (failed.length ? '，无法导入：' + failed.join('、') : ''))
 }
 function format(name) {
   const formats = {
@@ -542,6 +644,10 @@ document.addEventListener('click', event => {
     'zoom-in': () => graphs?.zoom(1.25),
     'zoom-out': () => graphs?.zoom(.8),
     'fit-graph': () => graphs?.fit(),
+    'filter-tag': () => filterByTag(target.dataset.tag),
+    'filter-note-tag': () => filterByTag(tagKey(activeNote()?.tag), true),
+    'edit-tag': editTagDialog,
+    'remove-tag': () => updateTag(el('tag-form').dataset.note, ''),
     open: () => selectNote(library.notes.find(note => note.id === target.dataset.id)),
     mode: () => setMode(target.dataset.mode),
     import: () => el('files').click(),
@@ -593,6 +699,7 @@ window.addEventListener('storage', event => {
     if (previous?.id === current?.id && previous?.body === current?.body && previous?.title === current?.title
         && previous?.folder === current?.folder && !graphOpen) {
       refreshList()
+      refreshNoteTag(current)
       document.querySelector('.export').hidden = !(library.notes.length || library.folders.length)
     } else render()
   } catch {
