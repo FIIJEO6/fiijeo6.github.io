@@ -149,7 +149,7 @@ export function createGraph(canvas, onOpen) {
     const related = node => !hover || node === hover || hover.neighbors.has(node.id)
     for (const [a, b] of links) {
       ctx.strokeStyle = related(a) && related(b) && (matching(a) || matching(b))
-        ? (hover ? '#a89de4' : '#655a9e') : '#342e51'
+        ? (hover ? '#b2d8c8' : '#799f95') : '#436259'
       ctx.lineWidth = 1 / view.scale
       ctx.beginPath()
       ctx.moveTo(a.x, a.y)
@@ -162,19 +162,19 @@ export function createGraph(canvas, onOpen) {
     ctx.textBaseline = 'top'
     for (const node of nodes) {
       const highlighted = related(node) && matching(node)
-      ctx.fillStyle = highlighted ? node.color : '#524d69'
+      ctx.fillStyle = highlighted ? node.color : '#5f8077'
       ctx.beginPath()
       ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2)
       ctx.fill()
       if (node === hover || node.id === activeId) {
-        ctx.strokeStyle = '#e2dcff'
+        ctx.strokeStyle = '#e6f4ea'
         ctx.lineWidth = 1.2 / view.scale
         ctx.beginPath()
         ctx.arc(node.x, node.y, node.radius + 3 / view.scale, 0, Math.PI * 2)
         ctx.stroke()
       }
       if (node === hover || node.id === activeId || (highlighted && (nodes.length < 24 || view.scale > .7))) {
-        ctx.fillStyle = highlighted ? '#eeebfc' : '#9289ae'
+        ctx.fillStyle = highlighted ? '#e9f5ef' : '#a2bdb2'
         ctx.fillText(node.label, node.x, node.y + node.radius + 5 / view.scale, 145 / view.scale)
       }
     }
@@ -229,7 +229,7 @@ export function createGraph(canvas, onOpen) {
   return {
     show(data, selected, title, path) {
       activeId = selected
-      const palette = ['#b2a1ff', '#81d9d4', '#f4a8cc', '#90bafb', '#edd094']
+      const palette = ['#a9d3be', '#81d9d4', '#f4a8cc', '#90bafb', '#edd094']
       const groups = new Map([['', palette[0]]])
       nodes = data.notes.map((note, i) => {
         const angle = i * 2.39996323
