@@ -20,7 +20,9 @@
         <div><strong>林间笔记</strong><small>LINJIAN NOTES</small></div>
         <button class="icon close-library" type="button" data-action="library" aria-label="关闭笔记栏"><span data-icon="x"></span></button>
       </header>
-      <button class="primary new" data-action="new"><span data-icon="plus"></span>新建笔记</button>
+      <div class="creation"><button class="primary new" data-action="new"><span data-icon="plus"></span>新建笔记</button>
+        <button class="button new-folder" data-action="new-folder" aria-label="新建文件夹" title="新建文件夹"><span data-icon="folder-plus"></span></button></div>
+      <button class="view-link" data-action="graph" aria-pressed="false"><span data-icon="network"></span>关系图</button>
       <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索标题或正文" aria-label="搜索笔记" autocomplete="off"></label>
       <div class="library-heading"><strong>全部笔记</strong><span id="note-count"></span></div>
       <nav id="notes" class="notes" aria-label="全部笔记"></nav>
@@ -35,6 +37,7 @@
         <button class="icon mobile-toggle" data-action="library" aria-label="打开笔记栏" aria-controls="library" aria-expanded="false"><span data-icon="panel"></span></button>
         <span class="breadcrumb"><span data-icon="file"></span><span id="breadcrumb">笔记</span></span>
         <div class="top-actions">
+          <button class="icon move" data-action="move" title="移动笔记" aria-label="移动笔记"><span data-icon="folder"></span></button>
           <button class="icon delete" data-action="confirm-delete" title="删除笔记" aria-label="删除笔记"><span data-icon="trash"></span></button>
           <button class="button export" data-action="export" aria-haspopup="dialog"><span data-icon="download"></span>导出<span class="down" data-icon="chevron"></span></button>
         </div>
@@ -71,6 +74,32 @@
           </section>
         </div>
       </section>
+      <section class="graph-page" id="graph-page" aria-label="笔记关系图" hidden>
+        <header class="graph-header">
+          <div><h1>关系图</h1><p id="graph-stats"></p></div>
+          <button class="button" data-action="leave-graph"><span data-icon="file"></span>返回笔记</button>
+        </header>
+        <div class="graph-grid">
+          <div class="graph-stage" id="graph-stage">
+            <canvas id="graph-canvas" aria-label="笔记及其链接的交互图，旁边的列表也能打开笔记"></canvas>
+            <p class="graph-empty" id="graph-empty" hidden></p>
+            <div class="graph-zoom" role="group" aria-label="图谱缩放">
+              <button class="icon" data-action="zoom-out" aria-label="缩小图谱" title="缩小"><span data-icon="minus"></span></button>
+              <button class="icon" data-action="zoom-in" aria-label="放大图谱" title="放大"><span data-icon="plus"></span></button>
+              <button class="icon" data-action="fit-graph" aria-label="适合窗口" title="适合窗口"><span data-icon="fit"></span></button>
+            </div>
+          </div>
+          <aside class="graph-panel" aria-label="图谱选项">
+            <div class="graph-scopes" aria-label="图谱范围">
+              <button data-action="graph-scope" data-scope="all" aria-pressed="true">全部</button>
+              <button data-action="graph-scope" data-scope="local" aria-pressed="false">当前笔记</button>
+            </div>
+            <label class="graph-filter"><input id="graph-isolates" type="checkbox" checked>显示未连接的笔记</label>
+            <label class="search graph-search"><span data-icon="search"></span><input id="graph-query" type="search" placeholder="查找图中的笔记" aria-label="查找图中的笔记"></label>
+            <nav id="graph-notes" class="graph-notes" aria-label="图中笔记"></nav>
+          </aside>
+        </div>
+      </section>
       <section class="empty" id="empty" hidden>
         <img src="./icon.svg" width="48" height="48" alt="">
         <h1>开始写第一篇笔记</h1>
@@ -80,6 +109,6 @@
     </main>
   </div>
   <input id="files" type="file" accept=".md,.markdown,.txt,.json" multiple hidden>
-  <dialog id="dialog"></dialog>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 </body>
 </html>

@@ -1,8 +1,9 @@
-export const storageKey = 'linjian.notes.v1'
+export const storageKey = 'linjian.notes.v2'
+export const previousStorageKey = 'linjian.notes.v1'
 export const backupFormat = 'linjian-notes'
 
-export function newNote(title = '', body = '') {
-  return { id: crypto.randomUUID(), title, body, updated: Date.now() }
+export function newNote(title = '', body = '', folder = '') {
+  return { id: crypto.randomUUID(), title, body, folder, updated: Date.now() }
 }
 
 export function displayTitle(note) {
@@ -21,43 +22,82 @@ function isNote(note) {
     && Number.isFinite(note.updated) && Math.abs(note.updated) <= 8.64e15
 }
 
+export function validFolderName(name) {
+  return typeof name === 'string' && name.trim() === name && name.length > 0 && name.length <= 100
+    && name !== '.' && name !== '..' && !/[\\/\[\]#|\u0000-\u001f]/.test(name)
+}
+
+export function parentFolder(path) {
+  return path.slice(0, Math.max(0, path.lastIndexOf('/')))
+}
+
+export function notePath(note) {
+  const title = displayTitle(note)
+  return note.folder ? note.folder + '/' + title : title
+}
+
+export function findNote(notes, reference, source) {
+  const trimmed = reference.trim()
+  const target = trimmed.replace(/^\//, '')
+  const qualified = trimmed.startsWith('/') || target.includes('/')
+  const resolve = name => {
+    if (qualified) return notes.find(note => notePath(note) === name)
+    const matches = notes.filter(note => displayTitle(note) === name)
+    return matches.find(note => note.folder === source?.folder) ?? (matches.length === 1 ? matches[0] : undefined)
+  }
+  return target ? resolve(target) ?? resolve(target.replace(/\.md$/i, '')) : undefined
+}
+
 export function readLibrary(serialized) {
   const value = JSON.parse(serialized)
-  if (!value || value.format !== backupFormat || value.version !== 1
+  if (!value || value.format !== backupFormat || ![1, 2].includes(value.version)
       || !Array.isArray(value.notes) || !value.notes.every(isNote)
       || new Set(value.notes.map(note => note.id)).size !== value.notes.length) {
     throw new Error('备份格式无法识别')
   }
+  const folders = value.version === 1 ? [] : value.folders
+  if (!Array.isArray(folders) || !folders.every(path => typeof path === 'string' && path.split('/').every(validFolderName))
+      || new Set(folders).size !== folders.length) throw new Error('备份的文件夹结构无法识别')
+  const known = new Set(['', ...folders])
+  if (folders.some(path => !known.has(parentFolder(path)))
+      || (value.version === 2 && value.notes.some(note => !known.has(note.folder)))) {
+    throw new Error('备份中有缺失的文件夹')
+  }
   return {
     active: typeof value.active === 'string' ? value.active : null,
-    notes: value.notes.map(({ id, title, body, updated }) => ({ id, title, body, updated })),
+    folders,
+    notes: value.notes.map(({ id, title, body, updated, folder }) =>
+      ({ id, title, body, updated, folder: value.version === 1 ? '' : folder })),
   }
 }
 
 export function serializeLibrary(library) {
-  return JSON.stringify({ format: backupFormat, version: 1, ...library }, null, 2)
+  return JSON.stringify({ format: backupFormat, version: 2, ...library }, null, 2)
 }
 
 export function mergeNotes(notes, incoming) {
   const result = [...notes]
   const ids = new Set(notes.map(note => note.id))
   const titles = new Map()
-  for (const note of result) {
-    const title = displayTitle(note)
-    if (!titles.has(title)) titles.set(title, new Set())
-    titles.get(title).add(note.body)
+  function indexNote(note) {
+    const path = JSON.stringify([note.folder, displayTitle(note)])
+    if (!titles.has(path)) titles.set(path, new Set())
+    titles.get(path).add(note.body)
   }
+  for (const note of result) indexNote(note)
   const added = []
   for (const note of incoming) {
     const base = displayTitle(note)
-    if (titles.get(base)?.has(note.body)) continue
-    let title = base
+    const copy = { ...note, title: base }
+    const bodiesAt = title => titles.get(JSON.stringify([note.folder, title]))
     let suffix = 2
-    while (titles.has(title) && !titles.get(title).has(note.body)) title = base + ' (' + suffix++ + ')'
-    if (titles.get(title)?.has(note.body)) continue
-    const copy = { ...note, title, id: ids.has(note.id) ? crypto.randomUUID() : note.id }
+    while (bodiesAt(copy.title) && !bodiesAt(copy.title).has(note.body)) {
+      copy.title = base + ' (' + suffix++ + ')'
+    }
+    if (bodiesAt(copy.title)?.has(note.body)) continue
+    if (ids.has(copy.id)) copy.id = crypto.randomUUID()
     ids.add(copy.id)
-    titles.set(title, new Set([copy.body]))
+    indexNote(copy)
     result.push(copy)
     added.push(copy)
   }
@@ -74,7 +114,7 @@ export function starterLibrary() {
     '',
     '- 用 **粗体** 标出重点',
     '- 用列表整理思路',
-    '- 输入 `[[写作清单]]` 链接到另一篇笔记',
+    '- 用 [[写作清单]] 链接到另一篇笔记',
     '',
     '> 好想法值得及时记下来。',
     '',
@@ -82,5 +122,5 @@ export function starterLibrary() {
   ].join('\n'))
   const list = newNote('写作清单', '## 本周\n\n- [ ] 写下一个新的想法\n- [ ] 整理一篇旧笔记\n\n[[欢迎来到林间]]')
   list.updated -= 86400000
-  return { active: intro.id, notes: [intro, list] }
+  return { active: intro.id, folders: ['随手记'], notes: [intro, { ...list, folder: '随手记' }] }
 }

@@ -1,6 +1,13 @@
-import { backupFormat, displayTitle, markdownFilename, mergeNotes, newNote, readLibrary, serializeLibrary, starterLibrary, storageKey } from './model.mjs'
+import { backupFormat, displayTitle, findNote, markdownFilename, mergeNotes, newNote, notePath, parentFolder, previousStorageKey, readLibrary, serializeLibrary, starterLibrary, storageKey, validFolderName } from './model.mjs'
+import { createGraph, graphData } from './graph.mjs'
 
 const icons = {
+  folder: '<path d="M3 19V5h6l2 3h10v11z"/>',
+  'folder-plus': '<path d="M3 19V5h6l2 3h10v11zM12 11v5m-2.5-2.5h5"/>',
+  network: '<path d="m6 7 11 2M5.5 9.5l4.8 7.3m7.9-5.7-5.3 6.1"/><circle cx="4.5" cy="7" r="2.5"/><circle cx="19" cy="9" r="2.5"/><circle cx="12" cy="19" r="2.5"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  minus: '<path d="M5 12h14"/>',
+  fit: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
   upload: '<path d="M12 15V3m-4 4 4-4 4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
@@ -34,14 +41,21 @@ const searchInput = el('search')
 const dialog = el('dialog')
 const markdownPreview = el('preview')
 let mode = mobile.matches ? 'edit' : 'split'
+const collapsedFolders = new Set()
+let graphOpen = false
+let graphScope = 'all'
+let graphs
+let graphNotes = []
+let dialogFolder = ''
+const collator = new Intl.Collator('zh-CN', { numeric: true })
 let loadError = false
 let library
 try {
-  const raw = localStorage.getItem(storageKey)
+  const raw = localStorage.getItem(storageKey) ?? localStorage.getItem(previousStorageKey)
   library = raw ? readLibrary(raw) : starterLibrary()
 } catch {
   loadError = true
-  library = { notes: [], active: null }
+  library = { notes: [], folders: [], active: null }
 }
 if (!library.notes.some(note => note.id === library.active)) library.active = library.notes[0]?.id ?? null
 function activeNote() { return library.notes.find(note => note.id === library.active) }
@@ -81,29 +95,125 @@ function save() {
     return false
   }
 }
+function noteButton(note, searchable = false) {
+  const button = document.createElement('button')
+  button.className = 'note-row'
+  button.dataset.action = 'open'
+  button.dataset.id = note.id
+  button.title = notePath(note)
+  if (note.id === library.active) button.setAttribute('aria-current', 'page')
+  button.innerHTML = iconMarkup('file') + '<strong></strong><small></small>'
+  button.querySelector('strong').textContent = displayTitle(note)
+  button.querySelector('small').textContent = searchable && note.folder ? note.folder : date.format(note.updated)
+  return button
+}
+function folderTree(foldersByParent, notesByFolder, path = '') {
+  const fragment = document.createDocumentFragment()
+  for (const folder of foldersByParent.get(path) ?? []) {
+    const group = document.createElement('div')
+    group.className = 'folder-group'
+    const line = document.createElement('div')
+    line.className = 'folder-line'
+    line.innerHTML = '<button class="folder-row" data-action="toggle-folder">' + iconMarkup('chevron') + iconMarkup('folder') + '<span class="folder-label"></span></button>'
+      + '<button class="icon folder-more" data-action="folder-menu" title="文件夹操作">' + iconMarkup('more') + '</button>'
+    const [toggle, more] = line.children
+    const name = folder.split('/').at(-1)
+    const expanded = !collapsedFolders.has(folder)
+    toggle.dataset.path = more.dataset.path = folder
+    toggle.setAttribute('aria-expanded', String(expanded))
+    toggle.querySelector('.folder-label').textContent = name
+    more.setAttribute('aria-label', name + '的文件夹操作')
+    group.append(line)
+    if (expanded) {
+      const children = document.createElement('div')
+      children.className = 'folder-children'
+      children.append(folderTree(foldersByParent, notesByFolder, folder))
+      if (!children.childNodes.length) {
+        const empty = document.createElement('p')
+        empty.className = 'folder-empty'
+        empty.textContent = '空文件夹'
+        children.append(empty)
+      }
+      group.append(children)
+    }
+    fragment.append(group)
+  }
+  for (const note of notesByFolder.get(path) ?? []) fragment.append(noteButton(note))
+  return fragment
+}
 function refreshList() {
   const query = searchInput.value.trim().toLocaleLowerCase()
-  const notes = [...library.notes].sort((a, b) => b.updated - a.updated).filter(note =>
-    (displayTitle(note) + '\n' + note.body).toLocaleLowerCase().includes(query))
+  const notes = [...library.notes].sort((a, b) => b.updated - a.updated)
   el('note-count').textContent = library.notes.length
-  const rows = notes.map(note => {
-    const button = document.createElement('button')
-    button.className = 'note-row'
-    button.dataset.action = 'open'
-    button.dataset.id = note.id
-    if (note.id === library.active) button.setAttribute('aria-current', 'page')
-    button.innerHTML = iconMarkup('file') + '<strong></strong><small></small>'
-    button.querySelector('strong').textContent = displayTitle(note)
-    button.querySelector('small').textContent = date.format(note.updated)
-    return button
-  })
-  if (!rows.length) {
+  const rows = el('notes')
+  if (query) {
+    const matches = notes.filter(note => (notePath(note) + '\n' + note.body).toLocaleLowerCase().includes(query))
+    rows.replaceChildren(...matches.map(note => noteButton(note, true)))
+  } else {
+    const foldersByParent = new Map()
+    const notesByFolder = new Map()
+    for (const path of [...library.folders].sort(collator.compare)) {
+      const parent = parentFolder(path)
+      if (!foldersByParent.has(parent)) foldersByParent.set(parent, [])
+      foldersByParent.get(parent).push(path)
+    }
+    for (const note of notes) {
+      if (!notesByFolder.has(note.folder)) notesByFolder.set(note.folder, [])
+      notesByFolder.get(note.folder).push(note)
+    }
+    rows.replaceChildren(folderTree(foldersByParent, notesByFolder))
+  }
+  if (!rows.childNodes.length) {
     const message = document.createElement('p')
     message.className = 'no-notes'
     message.textContent = query ? '没有匹配的笔记' : '还没有笔记'
-    rows.push(message)
+    rows.append(message)
   }
-  el('notes').replaceChildren(...rows)
+}
+
+function wikiReferences(note) {
+  const references = []
+  parser.walkTokens(parser.lexer(note.body), token => {
+    if (token.type === 'wikilink') references.push(token.target.split('#', 1)[0].trim())
+  })
+  return references
+}
+function refreshGraph() {
+  if (!graphOpen) return
+  const focused = graphScope === 'local' ? activeNote() : undefined
+  el('graph-isolates').disabled = !!focused
+  const getLinks = note => wikiReferences(note)
+    .map(reference => findNote(library.notes, reference, note)?.id)
+  const graph = graphData(library.notes, getLinks, focused?.id, el('graph-isolates').checked)
+  graphNotes = graph.notes
+  el('graph-stats').textContent = graph.notes.length + ' 篇笔记 · ' + graph.edges.length + ' 条连接'
+  el('graph-empty').hidden = !!graph.notes.length
+  el('graph-empty').textContent = library.notes.length ? '没有符合当前条件的笔记。' : '新建笔记并添加链接后，就能在这里看到它们。'
+  graphs ??= createGraph(el('graph-canvas'), id => selectNote(library.notes.find(note => note.id === id)))
+  graphs.show(graph, library.active, displayTitle, notePath)
+  refreshGraphList()
+}
+function refreshGraphList() {
+  const query = el('graph-query').value.trim().toLocaleLowerCase()
+  graphs?.filter(query)
+  const matches = graphNotes.filter(note => notePath(note).toLocaleLowerCase().includes(query))
+    .sort((a, b) => collator.compare(displayTitle(a), displayTitle(b)))
+  const list = el('graph-notes')
+  list.replaceChildren(...matches.map(note => noteButton(note, true)))
+  if (!matches.length) {
+    const message = document.createElement('p')
+    message.className = 'no-notes'
+    message.textContent = '没有匹配的笔记'
+    list.append(message)
+  }
+}
+function setGraph(open) {
+  graphOpen = open
+  if (open) showLibrary(false, false)
+  else graphs?.hide()
+  render()
+  if (open) el('graph-page').querySelector('[data-action="leave-graph"]').focus()
+  else if (activeNote()) titleInput.focus()
 }
 function updatePreview() {
   if (!bodyInput.value.trim()) {
@@ -121,8 +231,8 @@ function updatePreview() {
   }
 }
 function refreshMeta(note) {
-  el('breadcrumb').textContent = note ? displayTitle(note) : '笔记'
-  el('characters').textContent = note ? Array.from(note.body).length + ' 字符' : ''
+  el('breadcrumb').textContent = graphOpen ? '关系图' : note ? notePath(note) : '笔记'
+  el('characters').textContent = note && !graphOpen ? Array.from(note.body).length + ' 字符' : ''
 }
 function setMode(next) {
   mode = next
@@ -133,10 +243,13 @@ function setMode(next) {
 }
 function render() {
   const note = activeNote()
-  el('writing').hidden = !note
-  el('empty').hidden = !!note
-  document.querySelector('.delete').hidden = !note
-  document.querySelector('.export').hidden = !library.notes.length
+  el('writing').hidden = !note || graphOpen
+  el('empty').hidden = !!note || graphOpen
+  el('graph-page').hidden = !graphOpen
+  document.querySelector('.view-link').setAttribute('aria-pressed', String(graphOpen))
+  document.querySelector('.move').hidden = !note || graphOpen
+  document.querySelector('.delete').hidden = !note || graphOpen
+  document.querySelector('.export').hidden = graphOpen || !(library.notes.length || library.folders.length)
   titleInput.value = note?.title ?? ''
   bodyInput.value = note?.body ?? ''
   bodyInput.scrollTop = 0
@@ -145,6 +258,7 @@ function render() {
   refreshList()
   updatePreview()
   setMode(mode)
+  refreshGraph()
   if (loadError) {
     el('save-state').textContent = '无法读取浏览器存储'
     el('save-state').classList.add('error')
@@ -162,12 +276,18 @@ function showLibrary(open, focus = true) {
 function selectNote(note) {
   if (!note) return
   library.active = note.id
+  graphOpen = false
+  graphs?.hide()
+  expandFolder(note.folder)
   save()
   render()
   showLibrary(false, false)
 }
-function createNote(title) {
-  const note = newNote(title)
+function expandFolder(path) {
+  for (let folder = path; folder; folder = parentFolder(folder)) collapsedFolders.delete(folder)
+}
+function createNote(title, folder = '') {
+  const note = newNote(title, '', folder)
   library.notes.unshift(note)
   searchInput.value = ''
   if (mode === 'read') mode = mobile.matches ? 'edit' : 'split'
@@ -186,9 +306,116 @@ function updateNote() {
   updatePreview()
 }
 function showDialog(title, contents) {
-  dialog.innerHTML = '<header class="dialog-title"><h2>' + title + '</h2><button class="icon" data-action="close" aria-label="关闭">' + iconMarkup('x') + '</button></header>' + contents
+  dialog.innerHTML = '<header class="dialog-title"><h2 id="dialog-title">' + title + '</h2><button class="icon" data-action="close" aria-label="关闭">' + iconMarkup('x') + '</button></header>' + contents
   if (!dialog.open) dialog.showModal()
 }
+function folderMenu(path) {
+  dialogFolder = path
+  showDialog('文件夹操作', '<p class="dialog-context">' + escapeHtml(path) + '</p><div class="dialog-options">'
+    + '<button class="button" data-action="new-in-folder">' + iconMarkup('plus') + '在此新建笔记</button>'
+    + '<button class="button" data-action="new-subfolder">' + iconMarkup('folder-plus') + '新建子文件夹</button>'
+    + '<button class="button" data-action="rename-folder">' + iconMarkup('pen') + '重命名</button>'
+    + '<button class="button" data-action="delete-folder">' + iconMarkup('trash') + '删除空文件夹</button></div>')
+}
+function folderOptions(selected) {
+  return ['', ...[...library.folders].sort(collator.compare)].map(path =>
+    '<option value="' + escapeHtml(path) + '"' + (path === selected ? ' selected' : '')
+      + '>' + escapeHtml(path || '根目录') + '</option>').join('')
+}
+function folderForm(path, rename = false) {
+  const initialName = rename ? path.split('/').at(-1) : ''
+  showDialog(rename ? '重命名文件夹' : '新建文件夹', '<form id="folder-form" class="dialog-form">'
+    + '<label>文件夹名称<input name="name" required maxlength="100" value="' + escapeHtml(initialName) + '"></label>'
+    + (rename ? '' : '<label>位置<select name="parent">' + folderOptions(path) + '</select></label>')
+    + '<p class="form-error" role="status"></p><button class="primary" type="submit">' + (rename ? '保存' : '创建文件夹') + '</button></form>')
+  const form = el('folder-form')
+  const input = form.elements.namedItem('name')
+  input.focus()
+  input.select()
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    const name = input.value.trim()
+    const parent = rename ? parentFolder(path) : form.elements.namedItem('parent').value
+    const next = [parent, name].filter(Boolean).join('/')
+    const error = form.querySelector('.form-error')
+    if (!validFolderName(name)) {
+      error.textContent = '请输入有效的文件夹名称。'
+      return
+    }
+    if (parent && !library.folders.includes(parent)) {
+      error.textContent = '此位置已不存在。'
+      return
+    }
+    if (rename && !library.folders.includes(path)) {
+      error.textContent = '这个文件夹已不存在。'
+      return
+    }
+    if (rename && path === next) return dialog.close()
+    if (library.folders.some(folder => folder.toLocaleLowerCase() === next.toLocaleLowerCase() && (!rename || folder !== path))) {
+      error.textContent = '此位置已有同名文件夹。'
+      return
+    }
+    if (rename) {
+      const rewrite = folder => folder === path || folder.startsWith(path + '/') ? next + folder.slice(path.length) : folder
+      library.folders = library.folders.map(rewrite)
+      for (const note of library.notes) note.folder = rewrite(note.folder)
+      const collapsed = [...collapsedFolders].map(rewrite)
+      collapsedFolders.clear()
+      collapsed.forEach(folder => collapsedFolders.add(folder))
+    } else library.folders.push(next)
+    expandFolder(next)
+    searchInput.value = ''
+    save()
+    dialog.close()
+    render()
+    notify(rename ? '已重命名文件夹' : '已新建文件夹')
+  })
+}
+function removeEmptyFolder() {
+  const path = dialogFolder
+  if (library.notes.some(note => note.folder === path) || library.folders.some(folder => parentFolder(folder) === path)) {
+    showDialog('文件夹仍有内容', '<p>请先移动文件夹里的笔记，并清理其中的子文件夹。</p>')
+    return
+  }
+  library.folders = library.folders.filter(folder => folder !== path)
+  collapsedFolders.delete(path)
+  save()
+  dialog.close()
+  render()
+  notify('已删除空文件夹')
+}
+function moveDialog() {
+  const id = activeNote()?.id
+  if (!id) return
+  showDialog('移动笔记', '<form id="move-form" class="dialog-form"><label>移到<select name="folder">'
+    + folderOptions(activeNote().folder) + '</select></label><p class="form-error" role="status"></p>'
+    + '<button class="primary" type="submit">移动到此处</button></form>')
+  const form = el('move-form')
+  const location = form.elements.namedItem('folder')
+  location.focus()
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    const note = library.notes.find(note => note.id === id)
+    if (!note) return dialog.close()
+    const folder = location.value
+    if (folder === note.folder) return dialog.close()
+    if (folder && !library.folders.includes(folder)) {
+      form.querySelector('.form-error').textContent = '此文件夹已不存在。'
+      return
+    }
+    if (library.notes.some(other => other.folder === folder && displayTitle(other) === displayTitle(note))) {
+      form.querySelector('.form-error').textContent = '目标文件夹已有同名笔记，请先改名。'
+      return
+    }
+    note.folder = folder
+    expandFolder(folder)
+    save()
+    dialog.close()
+    render()
+    notify('已移动到「' + (folder || '根目录') + '」')
+  })
+}
+
 function download(name, body, type) {
   const url = URL.createObjectURL(new Blob([body], { type }))
   const anchor = Object.assign(document.createElement('a'), { download: name, href: url })
@@ -201,12 +428,14 @@ function download(name, body, type) {
 }
 async function importFiles(files) {
   const incoming = []
+  const folders = new Set()
   const failed = []
   for (const file of files) {
     try {
       if (/\.json$/i.test(file.name)) {
         const backup = readLibrary(await file.text())
         incoming.push(...backup.notes)
+        backup.folders.forEach(folder => folders.add(folder))
       } else if (/\.(md|markdown|txt)$/i.test(file.name)) {
         incoming.push(newNote(file.name.replace(/\.(md|markdown|txt)$/i, ''), await file.text()))
       } else {
@@ -217,12 +446,20 @@ async function importFiles(files) {
     }
   }
   const merged = mergeNotes(library.notes, incoming)
+  const previousFolderCount = library.folders.length
+  library.folders = [...new Set([...library.folders, ...folders])]
+  const addedFolders = library.folders.length - previousFolderCount
   library.notes = merged.notes
   if (merged.added.length) {
     searchInput.value = ''
     selectNote(merged.added[0])
+  } else if (addedFolders) {
+    save()
+    render()
   }
-  const result = merged.added.length ? '已导入 ' + merged.added.length + ' 篇笔记' : '没有新增笔记'
+  const result = merged.added.length || addedFolders
+    ? '已导入 ' + merged.added.length + ' 篇笔记' + (addedFolders ? '、' + addedFolders + ' 个文件夹' : '')
+    : '没有新增笔记'
   notify(result + (failed.length ? '，无法导入：' + failed.join('、') : ''))
 }
 function format(name) {
@@ -257,11 +494,19 @@ document.addEventListener('click', event => {
   const noteLink = event.target.closest('a[data-note-link]')
   if (noteLink) {
     event.preventDefault()
-    const title = noteLink.dataset.noteLink
-    if (!title) return
-    const note = library.notes.find(item => displayTitle(item) === title)
+    const reference = noteLink.dataset.noteLink.split('#', 1)[0].trim()
+    if (!reference) return
+    const note = findNote(library.notes, reference, activeNote())
     if (note) selectNote(note)
-    else createNote(title)
+    else {
+      const normalized = reference.replace(/^\//, '').replace(/\.md$/i, '')
+      const title = normalized.split('/').at(-1)
+      const folder = reference.includes('/') ? parentFolder(normalized) : activeNote()?.folder || ''
+      const ambiguous = !reference.includes('/') && library.notes.some(note => displayTitle(note) === title)
+      if (ambiguous) notify('有同名笔记，请在链接中写出文件夹路径。')
+      else if (folder && !library.folders.includes(folder)) notify('链接指定的文件夹不存在。')
+      else if (title) createNote(title, folder)
+    }
     return
   }
   const target = event.target.closest('[data-action]')
@@ -269,6 +514,34 @@ document.addEventListener('click', event => {
   const actions = {
     library: () => showLibrary(!el('library').classList.contains('open')),
     new: () => createNote(''),
+    'new-folder': () => folderForm(target.dataset.path || ''),
+    'folder-menu': () => folderMenu(target.dataset.path),
+    'toggle-folder': () => {
+      const path = target.dataset.path
+      if (collapsedFolders.has(path)) collapsedFolders.delete(path)
+      else collapsedFolders.add(path)
+      refreshList()
+      const folderButton = [...el('notes').querySelectorAll('[data-action="toggle-folder"]')]
+        .find(button => button.dataset.path === path)
+      folderButton?.focus()
+    },
+    'new-in-folder': () => { dialog.close(); createNote('', dialogFolder) },
+    'new-subfolder': () => folderForm(dialogFolder),
+    'rename-folder': () => folderForm(dialogFolder, true),
+    'delete-folder': removeEmptyFolder,
+    move: moveDialog,
+    graph: () => setGraph(!graphOpen),
+    'leave-graph': () => setGraph(false),
+    'graph-scope': () => {
+      graphScope = target.dataset.scope
+      for (const button of document.querySelectorAll('[data-scope]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.scope === graphScope))
+      }
+      refreshGraph()
+    },
+    'zoom-in': () => graphs?.zoom(1.25),
+    'zoom-out': () => graphs?.zoom(.8),
+    'fit-graph': () => graphs?.fit(),
     open: () => selectNote(library.notes.find(note => note.id === target.dataset.id)),
     mode: () => setMode(target.dataset.mode),
     import: () => el('files').click(),
@@ -287,6 +560,8 @@ document.addEventListener('click', event => {
 })
 for (const field of [titleInput, bodyInput]) field.addEventListener('input', updateNote)
 searchInput.addEventListener('input', refreshList)
+el('graph-query').addEventListener('input', refreshGraphList)
+el('graph-isolates').addEventListener('change', refreshGraph)
 el('files').addEventListener('change', event => {
   const files = Array.from(event.target.files)
   event.target.value = ''
@@ -310,10 +585,16 @@ window.addEventListener('storage', event => {
   try {
     const latest = readLibrary(event.newValue)
     const previous = activeNote()
-    library = { notes: latest.notes, active: latest.notes.some(note => note.id === previous?.id) ? previous.id : latest.active }
+    library = {
+      ...latest,
+      active: latest.notes.some(note => note.id === previous?.id) ? previous.id : latest.active,
+    }
     const current = activeNote()
-    if (previous?.id === current?.id && previous?.body === current?.body && previous?.title === current?.title) refreshList()
-    else render()
+    if (previous?.id === current?.id && previous?.body === current?.body && previous?.title === current?.title
+        && previous?.folder === current?.folder && !graphOpen) {
+      refreshList()
+      document.querySelector('.export').hidden = !(library.notes.length || library.folders.length)
+    } else render()
   } catch {
     notify('无法同步另一个标签页的更改')
   }
