@@ -258,14 +258,6 @@ function renderCatalog(notes, tags, query) {
   el('tags-empty').hidden = !!tags.length
   el('tag-list').replaceChildren(...(tagsPage && tags.length ? [tagLink('全部', '', library.notes.filter(note => note.tags.length).length)] : []),
     ...tags.map(({ key, label, count }) => tagLink(label, key, count)))
-  const resume = el('resume-note')
-  const last = library.notes.find(note => note.id === library.active) ?? notes[0]
-  resume.hidden = tagsPage || !!query || !last
-  if (!resume.hidden) {
-    resume.href = pageUrl('article', { id: last.id })
-    el('resume-title').textContent = displayTitle(last)
-    el('resume-path').textContent = last.folder || '根目录'
-  }
   const list = el('catalog-notes')
   list.replaceChildren(...matches.map(note => {
     const row = document.createElement('article')

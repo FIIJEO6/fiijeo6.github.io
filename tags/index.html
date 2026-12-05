@@ -9,7 +9,7 @@
   <title>标签 · 墨页</title>
   <link rel="icon" href="../icon.svg">
   <link rel="stylesheet" href="../vendor/katex/katex.min.css">
-  <link rel="stylesheet" href="../style.css?v=fe3af71715b7">
+  <link rel="stylesheet" href="../style.css?v=82f8072af024">
   <script defer src="../vendor/marked.js"></script>
   <script defer src="../vendor/purify.js"></script>
   <script defer src="../vendor/katex/katex.min.js"></script>
@@ -66,9 +66,6 @@
           </header>
           <div class="catalog-layout">
             <div class="catalog-primary">
-              <a class="resume-card" id="resume-note" hidden>
-                <span>继续编辑</span><strong id="resume-title"></strong><small id="resume-path"></small><span class="resume-arrow" data-icon="arrow-right"></span>
-              </a>
               <section class="catalog-panel" aria-labelledby="catalog-list-title">
                 <header class="catalog-panel-heading"><h2 id="catalog-list-title"></h2><span id="catalog-count"></span></header>
                 <div id="catalog-notes"></div>
@@ -175,7 +172,7 @@
     })()
   </script>
   <script type="module">
-    import('../app.js?v=92d144a627a3').then(function () {
+    import('../app.js?v=875bc9740662').then(function () {
       clearTimeout(window.moyeStartupTimer)
       document.getElementById('startup').hidden = true
       document.body.removeAttribute('data-starting')

@@ -427,16 +427,7 @@ dialog::backdrop { background: #2623376b; }
 .catalog-heading h1 { margin: 0 0 7px; font: 730 clamp(2rem, 3.2vw, 2.85rem)/1.2 var(--serif); letter-spacing: .025em; }
 .catalog-heading p { margin: 0; color: var(--muted); font-size: .875rem; }
 .catalog-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 28%); gap: 20px; align-items: start; }
-.catalog-primary { display: grid; min-width: 0; gap: 19px; }
-.resume-card {
-  position: relative; display: grid; gap: 8px; min-width: 0; padding: 20px 56px 20px 23px; border-radius: 9px;
-  background: linear-gradient(115deg, #363964, #444579); color: #fffdf9;
-}
-.resume-card:hover { background: linear-gradient(115deg, #30325a, #3c3e70); }
-.resume-card > span:first-child, .resume-card small { color: #e0ddf1; font-size: .8125rem; }
-.resume-card strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 730 1.5rem/1.28 var(--serif); }
-.resume-card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.resume-arrow { position: absolute; right: 20px; top: 50%; transform: translateY(-50%); }
+.catalog-primary { min-width: 0; }
 .catalog-panel { min-width: 0; border: 1px solid var(--divider); border-radius: 9px; background: var(--paper); box-shadow: 0 2px 6px #372b3708; }
 .catalog-panel-heading {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -486,9 +477,6 @@ body[data-page="tags"] .catalog-primary { grid-column: 2; grid-row: 1; }
   .site-nav a { justify-content: center; flex: 1; min-height: 40px; }
   .catalog { padding-top: 18px; }
   .catalog-heading { margin-bottom: 14px; }
-  .catalog-primary { gap: 12px; }
-  .resume-card { padding: 16px 44px 16px 15px; }
-  .resume-arrow { right: 14px; }
 }
 @media (max-width: 340px) {
   .site-actions .new .new-label { display: none; }
