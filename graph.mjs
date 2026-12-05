@@ -1,9 +1,14 @@
 export function graphData(notes, getLinks, focusId = null, showIsolates = true) {
   const edges = []
   const neighbors = new Map(notes.map(note => [note.id, new Set()]))
+  const outgoing = new Set()
+  const incoming = new Set()
   for (const note of notes) {
     for (const target of getLinks(note)) {
-      if (target === note.id || neighbors.get(note.id).has(target) || !neighbors.has(target)) continue
+      if (target === note.id || !neighbors.has(target)) continue
+      if (note.id === focusId) outgoing.add(target)
+      if (target === focusId) incoming.add(note.id)
+      if (neighbors.get(note.id).has(target)) continue
       neighbors.get(note.id).add(target)
       neighbors.get(target).add(note.id)
       edges.push([note.id, target])
@@ -15,7 +20,7 @@ export function graphData(notes, getLinks, focusId = null, showIsolates = true) 
     ? note.id === focusId || nearby.has(note.id)
     : showIsolates || neighbors.get(note.id).size > 0)
   const ids = new Set(visible.map(note => note.id))
-  return { notes: visible, edges: edges.filter(edge => edge.every(id => ids.has(id))), neighbors }
+  return { notes: visible, edges: edges.filter(edge => edge.every(id => ids.has(id))), neighbors, outgoing, incoming }
 }
 
 export function createGraph(canvas, onOpen) {

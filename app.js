@@ -1,5 +1,5 @@
 import { backupFormat, displayTitle, markdownFilename, mergeNotes, newNote, normalizeTag, notePath, parentFolder, previousStorageKeys, readLibrary, resolveWikiTarget, serializeLibrary, starterLibrary, storageKey, tagKey, uniqueTags, validFolderName, validTag } from './model.mjs?v=2'
-import { createGraph, graphData } from './graph.mjs'
+import { createGraph, graphData } from './graph.mjs?v=2'
 import { escapeHtml, renderMarkdown, wikiReferences } from './markdown.mjs'
 
 function pageUrl(page, params = {}) {
@@ -60,8 +60,8 @@ let mode = mobile.matches ? 'edit' : 'split'
 const collapsedFolders = new Set()
 const selectedTag = page === 'tags' ? tagKey(params.get('tag')) : ''
 searchInput.value = params.get('q') ?? ''
-let graphScope = 'all'
 let graphs
+let articleGraph
 let graphNotes = []
 let dialogFolder = ''
 const collator = new Intl.Collator('zh-CN', { numeric: true })
@@ -85,7 +85,7 @@ function activeNote() {
   return library.notes.find(note => note.id === currentNoteId())
 }
 function currentNoteId() {
-  return page === 'article' ? articleId : graphOpen ? params.get('id') || library.active : null
+  return page === 'article' ? articleId : null
 }
 function updateNavigation() {
   document.body.dataset.page = page
@@ -95,10 +95,6 @@ function updateNavigation() {
     } else link.removeAttribute('aria-current')
   }
   document.querySelector('.site-actions .new').href = pageUrl('newarticle', { folder: openFolder || (page === 'newarticle' ? draftFolder : '') })
-  document.querySelector('[data-nav="graph"]').href = pageUrl('graph', { id: articleId })
-  const last = activeNote()
-  el('leave-graph').href = last ? pageUrl('article', { id: last.id }) : pageUrl('home')
-  el('leave-graph').lastChild.textContent = last ? '返回笔记' : '返回笔记库'
 }
 
 function notify(message) { el('activity').textContent = message }
@@ -277,20 +273,53 @@ function renderCatalog(notes, tags, query) {
   }
 }
 
+function getNoteLinks(note) {
+  return wikiReferences(note.body).map(reference => resolveWikiTarget(library, reference, note)?.id)
+}
+function openGraphNote(id) {
+  if (id !== currentNoteId()) selectNote(library.notes.find(note => note.id === id))
+}
 function refreshGraph() {
   if (!graphOpen) return
-  const focused = graphScope === 'local' ? activeNote() : undefined
-  el('graph-isolates').disabled = !!focused
-  const getLinks = note => wikiReferences(note.body)
-    .map(reference => resolveWikiTarget(library, reference, note)?.id)
-  const graph = graphData(library.notes, getLinks, focused?.id, el('graph-isolates').checked)
+  const graph = graphData(library.notes, getNoteLinks, null, el('graph-isolates').checked)
   graphNotes = graph.notes
   el('graph-stats').textContent = graph.notes.length + ' 篇笔记 · ' + graph.edges.length + ' 条连接'
   el('graph-empty').hidden = !!graph.notes.length
   el('graph-empty').textContent = library.notes.length ? '没有符合当前条件的笔记。' : '新建笔记并添加链接后，就能在这里看到它们。'
-  graphs ??= createGraph(el('graph-canvas'), id => selectNote(library.notes.find(note => note.id === id)))
-  graphs.show(graph, activeNote()?.id, displayTitle, notePath)
+  graphs ??= createGraph(el('graph-canvas'), openGraphNote)
+  graphs.show(graph, null, displayTitle, notePath)
   refreshGraphList()
+}
+function refreshArticleGraph() {
+  const panel = el('article-graph')
+  const note = activeNote()
+  panel.hidden = !note
+  if (!note || !panel.open) {
+    articleGraph?.hide()
+    return
+  }
+  const graph = graphData(library.notes, getNoteLinks, note.id)
+  const count = graph.notes.length - 1
+  el('article-graph-count').textContent = count + ' 篇相关笔记'
+  el('article-graph-empty').hidden = !!count
+  el('article-graph-content').hidden = !count
+  if (!count) {
+    articleGraph?.hide()
+    return
+  }
+  const related = graph.notes.slice().sort((a, b) => collator.compare(notePath(a), notePath(b)))
+  for (const [direction, ids] of [['outgoing', graph.outgoing], ['incoming', graph.incoming]]) {
+    const list = el('article-' + direction)
+    list.replaceChildren(...related.filter(item => ids.has(item.id)).map(item => noteButton(item, true)))
+    if (!ids.size) {
+      const empty = document.createElement('p')
+      empty.className = 'no-notes'
+      empty.textContent = '暂无'
+      list.append(empty)
+    }
+  }
+  articleGraph ??= createGraph(el('article-graph-canvas'), openGraphNote)
+  articleGraph.show(graph, note.id, displayTitle, notePath)
 }
 function refreshGraphList() {
   const query = el('graph-query').value.trim().toLocaleLowerCase()
@@ -384,6 +413,7 @@ function render() {
   setMode(mode)
   updateNavigation()
   refreshGraph()
+  refreshArticleGraph()
   refreshSaveState()
 }
 function showLibrary(open, focus = true) {
@@ -865,16 +895,9 @@ document.addEventListener('click', event => {
     'delete-folder': () => removeEmptyFolder(),
     'confirm-delete-folder': () => removeEmptyFolder(true),
     move: moveDialog,
-    'graph-scope': () => {
-      graphScope = target.dataset.scope
-      for (const button of document.querySelectorAll('[data-scope]')) {
-        button.setAttribute('aria-pressed', String(button.dataset.scope === graphScope))
-      }
-      refreshGraph()
-    },
-    'zoom-in': () => graphs?.zoom(1.25),
-    'zoom-out': () => graphs?.zoom(.8),
-    'fit-graph': () => graphs?.fit(),
+    'zoom-in': () => (graphOpen ? graphs : articleGraph)?.zoom(1.25),
+    'zoom-out': () => (graphOpen ? graphs : articleGraph)?.zoom(.8),
+    'fit-graph': () => (graphOpen ? graphs : articleGraph)?.fit(),
     'edit-tag': editTagDialog,
     'syntax-guide': showSyntaxGuide,
     mode: () => setMode(target.dataset.mode),
@@ -907,6 +930,10 @@ el('site-search').addEventListener('submit', event => {
 })
 el('graph-query').addEventListener('input', refreshGraphList)
 el('graph-isolates').addEventListener('change', refreshGraph)
+el('article-graph').addEventListener('toggle', event => {
+  refreshArticleGraph()
+  if (event.target.open && !event.target.hidden) event.target.scrollIntoView({ block: 'nearest' })
+})
 el('files').addEventListener('change', event => {
   const files = Array.from(event.target.files)
   event.target.value = ''
@@ -935,6 +962,7 @@ window.addEventListener('storage', event => {
       refreshNoteTag(activeNote())
       refreshSaveState()
       updatePreview()
+      refreshArticleGraph()
     } else render()
   } catch {
     notify('无法同步另一个标签页的更改')

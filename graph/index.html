@@ -9,7 +9,7 @@
   <title>关系图 · 墨页</title>
   <link rel="icon" href="../icon.svg">
   <link rel="stylesheet" href="../vendor/katex/katex.min.css">
-  <link rel="stylesheet" href="../style.css?v=82f8072af024">
+  <link rel="stylesheet" href="../style.css?v=bb4e62e7ddef">
   <script defer src="../vendor/marked.js"></script>
   <script defer src="../vendor/purify.js"></script>
   <script defer src="../vendor/katex/katex.min.js"></script>
@@ -120,11 +120,35 @@
             <article id="preview" class="markdown"></article>
           </section>
         </div>
+        <details class="article-graph" id="article-graph" hidden>
+          <summary><span data-icon="network"></span><strong>文章关系图</strong><span id="article-graph-count"></span><span class="article-graph-chevron" data-icon="chevron"></span></summary>
+          <div class="article-graph-grid" id="article-graph-content" hidden>
+            <div class="graph-stage">
+              <canvas id="article-graph-canvas" aria-label="本篇文章及其直接连接的笔记"></canvas>
+              <div class="graph-zoom" role="group" aria-label="文章图谱缩放">
+                <button class="icon" data-action="zoom-out" aria-label="缩小图谱"><span data-icon="minus"></span></button>
+                <button class="icon" data-action="zoom-in" aria-label="放大图谱"><span data-icon="plus"></span></button>
+                <button class="icon" data-action="fit-graph" aria-label="适合窗口"><span data-icon="fit"></span></button>
+              </div>
+            </div>
+            <div class="article-links">
+              <section aria-labelledby="outgoing-heading">
+                <h3 id="outgoing-heading">链接到</h3>
+                <nav id="article-outgoing" aria-labelledby="outgoing-heading"></nav>
+              </section>
+              <section aria-labelledby="incoming-heading">
+                <h3 id="incoming-heading">被链接</h3>
+                <nav id="article-incoming" aria-labelledby="incoming-heading"></nav>
+              </section>
+            </div>
+          </div>
+          <p class="catalog-empty" id="article-graph-empty" hidden>这篇笔记还没有直接相连的笔记。</p>
+        </details>
       </section>
       <section class="graph-page" id="graph-page" aria-label="笔记关系图" hidden>
         <header class="graph-header">
           <div><h1>关系图</h1><p id="graph-stats"></p></div>
-          <a class="button" id="leave-graph" href="../"><span data-icon="file"></span>返回笔记库</a>
+          <a class="button" href="../"><span data-icon="file"></span>返回笔记库</a>
         </header>
         <div class="graph-grid">
           <div class="graph-stage" id="graph-stage">
@@ -137,10 +161,6 @@
             </div>
           </div>
           <aside class="graph-panel" aria-label="图谱选项">
-            <div class="graph-scopes" aria-label="图谱范围">
-              <button data-action="graph-scope" data-scope="all" aria-pressed="true">全部</button>
-              <button data-action="graph-scope" data-scope="local" aria-pressed="false">当前笔记</button>
-            </div>
             <label class="graph-filter"><input id="graph-isolates" type="checkbox" checked>显示未连接的笔记</label>
             <label class="search graph-search"><span data-icon="search"></span><input id="graph-query" type="search" placeholder="查找图中的笔记" aria-label="查找图中的笔记"></label>
             <nav id="graph-notes" class="graph-notes" aria-label="图中笔记"></nav>
@@ -172,7 +192,7 @@
     })()
   </script>
   <script type="module">
-    import('../app.js?v=875bc9740662').then(function () {
+    import('../app.js?v=42ba69e3bbe6').then(function () {
       clearTimeout(window.moyeStartupTimer)
       document.getElementById('startup').hidden = true
       document.body.removeAttribute('data-starting')
