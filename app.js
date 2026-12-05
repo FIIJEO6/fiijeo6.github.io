@@ -1,4 +1,4 @@
-import { backupFormat, displayTitle, findNote, markdownFilename, mergeNotes, newNote, normalizeTag, notePath, parentFolder, previousStorageKeys, readLibrary, serializeLibrary, starterLibrary, storageKey, tagKey, uniqueTags, validFolderName, validTag } from './model.mjs'
+import { backupFormat, displayTitle, markdownFilename, mergeNotes, newNote, normalizeTag, notePath, parentFolder, previousStorageKeys, readLibrary, resolveWikiTarget, serializeLibrary, starterLibrary, storageKey, tagKey, uniqueTags, validFolderName, validTag } from './model.mjs?v=2'
 import { createGraph, graphData } from './graph.mjs'
 import { escapeHtml, renderMarkdown, wikiReferences } from './markdown.mjs'
 
@@ -53,7 +53,8 @@ let page = document.body.dataset.page
 const params = new URLSearchParams(location.search)
 const graphOpen = page === 'graph'
 let articleId = page === 'article' ? params.get('id') : null
-let pendingDraftAddress = false
+let dirty = false
+let editConflict = false
 let openFolder = page === 'folder' ? params.get('path') ?? '' : ''
 let mode = mobile.matches ? 'edit' : 'split'
 const collapsedFolders = new Set()
@@ -101,7 +102,7 @@ function updateNavigation() {
 }
 
 function notify(message) { el('activity').textContent = message }
-function save() {
+function save(nextLibrary = library) {
   const state = el('save-state')
   if (loadError) {
     state.classList.add('error')
@@ -109,9 +110,7 @@ function save() {
     return false
   }
   try {
-    localStorage.setItem(storageKey, serializeLibrary(library))
-    state.classList.remove('error')
-    state.innerHTML = iconMarkup('check') + '<span>已保存</span>'
+    localStorage.setItem(storageKey, serializeLibrary(nextLibrary))
     return true
   } catch {
     state.classList.add('error')
@@ -291,7 +290,7 @@ function refreshGraph() {
   const focused = graphScope === 'local' ? activeNote() : undefined
   el('graph-isolates').disabled = !!focused
   const getLinks = note => wikiReferences(note.body)
-    .map(reference => findNote(library.notes, reference, note)?.id)
+    .map(reference => resolveWikiTarget(library, reference, note)?.id)
   const graph = graphData(library.notes, getLinks, focused?.id, el('graph-isolates').checked)
   graphNotes = graph.notes
   el('graph-stats').textContent = graph.notes.length + ' 篇笔记 · ' + graph.edges.length + ' 条连接'
@@ -324,14 +323,13 @@ function updatePreview() {
     return
   }
   markdownPreview.replaceChildren(renderMarkdown(bodyInput.value))
+  const source = openFolder || page === 'newarticle' ? { folder: openFolder || draftFolder } : activeNote()
   for (const link of markdownPreview.querySelectorAll('a[data-note-link]')) {
-    const note = linkedNote(link)
-    if (note) link.href = pageUrl('article', { id: note.id })
+    const target = resolveWikiTarget(library, link.dataset.noteLink, source)
+    if (target?.type === 'article') link.href = pageUrl('article', { id: target.id })
+    else if (target?.type === 'folder') link.href = pageUrl('folder', { path: target.path })
+    else link.classList.add('missing-wiki-link')
   }
-}
-function linkedNote(link) {
-  const reference = link.dataset.noteLink.split('#', 1)[0].trim()
-  return findNote(library.notes, reference, openFolder ? { folder: openFolder } : activeNote())
 }
 function refreshMeta(note) {
   el('breadcrumb').textContent = {
@@ -340,7 +338,7 @@ function refreshMeta(note) {
   }[page]
   if (page === 'article' && note) document.title = displayTitle(note) + ' · 墨页'
   if (openFolder) document.title = openFolder.split('/').at(-1) + ' · 墨页'
-  el('characters').textContent = (note || openFolder || page === 'newarticle') && !graphOpen ? Array.from(bodyInput.value).length + ' 字符' : ''
+  el('characters').textContent = (note || openFolder || page === 'newarticle' || dirty) && !graphOpen ? Array.from(bodyInput.value).length + ' 字符' : ''
   const timestamp = note?.created ?? note?.updated
   const time = el('note-date')
   el('entry-info-label').textContent = openFolder ? '文件夹介绍' : note?.created != null ? '创建于 ' : '更新于 '
@@ -359,13 +357,13 @@ function setMode(next) {
   }
 }
 function render() {
-  if (openFolder && !library.folders.includes(openFolder)) openFolder = ''
+  if (!dirty && openFolder && !library.folders.includes(openFolder)) openFolder = ''
   const note = activeNote()
   const showingFolder = !!openFolder
   const drafting = page === 'newarticle'
   const catalog = page === 'home' || page === 'tags'
   el('catalog').hidden = !catalog
-  el('writing').hidden = (!note && !showingFolder && !drafting) || graphOpen
+  el('writing').hidden = (!note && !showingFolder && !drafting && !dirty) || graphOpen
   el('writing').setAttribute('aria-label', showingFolder ? '文件夹介绍' : '编辑笔记')
   el('empty').hidden = catalog || !el('writing').hidden || graphOpen
   el('empty-title').textContent = page === 'folder' ? '找不到这个文件夹' : '找不到这篇笔记'
@@ -379,12 +377,14 @@ function render() {
   el('folder-title').textContent = openFolder.split('/').at(-1)
   el('note-tag-tools').hidden = showingFolder || drafting
   titleInput.placeholder = drafting ? '新笔记标题' : '未命名笔记'
-  titleInput.value = note?.title ?? ''
-  bodyInput.value = showingFolder ? library.folderDescriptions[openFolder] ?? '' : note?.body ?? ''
+  if (!dirty) {
+    titleInput.value = note?.title ?? ''
+    bodyInput.value = showingFolder ? library.folderDescriptions[openFolder] ?? '' : note?.body ?? ''
+    bodyInput.scrollTop = 0
+    markdownPreview.scrollTop = 0
+  }
   bodyInput.setAttribute('aria-label', showingFolder ? '文件夹介绍正文' : 'Markdown 正文')
   bodyInput.placeholder = showingFolder ? '为这个文件夹写一段介绍…' : '写下你的想法…'
-  bodyInput.scrollTop = 0
-  markdownPreview.scrollTop = 0
   refreshMeta(note)
   refreshNoteTag(note)
   refreshList()
@@ -392,10 +392,7 @@ function render() {
   setMode(mode)
   updateNavigation()
   refreshGraph()
-  if (loadError) {
-    el('save-state').textContent = '无法读取浏览器存储'
-    el('save-state').classList.add('error')
-  } else if (drafting) el('save-state').textContent = '输入后自动保存'
+  refreshSaveState()
 }
 function showLibrary(open, focus = true) {
   el('library').classList.toggle('open', open)
@@ -413,54 +410,126 @@ function selectNote(note) {
 function expandFolder(path) {
   for (let folder = path; folder; folder = parentFolder(folder)) collapsedFolders.delete(folder)
 }
-function createLinkedNote(title, folder) {
-  const note = newNote(title, '', folder)
-  library.notes.unshift(note)
-  if (save()) selectNote(note)
+function warnUnsaved(event) {
+  event.preventDefault()
+  event.returnValue = true
+}
+function setDirty(value) {
+  dirty = value
+  if (dirty) window.addEventListener('beforeunload', warnUnsaved)
   else {
-    library.notes.shift()
-    notify('未能保存新笔记，请先导出备份。')
+    editConflict = false
+    window.removeEventListener('beforeunload', warnUnsaved)
   }
 }
-function updateNote() {
-  let note = activeNote()
-  const drafting = page === 'newarticle'
-  if (drafting && (titleInput.value.trim() || bodyInput.value.trim())) {
-    const folder = library.folders.includes(draftFolder) ? draftFolder : ''
-    note = newNote(titleInput.value, bodyInput.value, folder)
-    library.notes.unshift(note)
-    library.active = articleId = note.id
-    page = 'article'
-    pendingDraftAddress = true
-    expandFolder(folder)
-    updateNavigation()
-    el('note-tag-tools').hidden = false
-    titleInput.placeholder = '未命名笔记'
-    document.querySelector('.move').hidden = false
-    document.querySelector('.delete').hidden = false
-    document.querySelector('.export').hidden = false
-    refreshNoteTag(note)
-  }
-  if (!note) return
-  note.title = titleInput.value
-  note.body = bodyInput.value
-  note.updated = Date.now()
-  if (page === 'article') library.active = note.id
-  if (save() && pendingDraftAddress) {
-    history.replaceState(null, '', pageUrl('article', { id: note.id }))
-    pendingDraftAddress = false
-  }
+function refreshSaveState() {
+  const state = el('save-state')
+  state.classList.toggle('error', loadError || editConflict)
+  if (loadError) state.textContent = '无法读取浏览器存储'
+  else if (editConflict) state.textContent = '另一标签页已更改内容'
+  else if (dirty) state.textContent = '有未保存的修改'
+  else if (page === 'newarticle') state.textContent = '保存后创建笔记'
+  else state.innerHTML = iconMarkup('check') + '<span>已保存</span>'
+  const button = el('save-editor')
+  button.hidden = el('writing').hidden
+  button.textContent = page === 'newarticle' ? '保存笔记' : '保存'
+}
+function updateEditor() {
+  const note = activeNote()
+  const originalBody = openFolder ? library.folderDescriptions[openFolder] ?? '' : note?.body ?? ''
+  setDirty(editConflict || bodyInput.value !== originalBody || (!openFolder && titleInput.value !== (note?.title ?? '')))
+  refreshSaveState()
+  el('activity').textContent = ''
+  titleInput.removeAttribute('aria-invalid')
   refreshMeta(note)
-  refreshList()
   updatePreview()
 }
-function updateBody() {
-  if (!openFolder) return updateNote()
-  if (bodyInput.value) library.folderDescriptions[openFolder] = bodyInput.value
-  else delete library.folderDescriptions[openFolder]
-  save()
-  refreshMeta(activeNote())
-  updatePreview()
+function syncLibrary(latest) {
+  if (dirty && openFolder) {
+    editConflict ||= !latest.folders.includes(openFolder)
+      || (library.folderDescriptions[openFolder] ?? '') !== (latest.folderDescriptions[openFolder] ?? '')
+  } else if (dirty && page === 'article') {
+    const current = activeNote()
+    const next = latest.notes.find(note => note.id === articleId)
+    editConflict ||= !next || current?.title !== next.title || current?.body !== next.body
+  }
+  library = latest
+}
+function saveEditor() {
+  if (el('writing').hidden) return
+  const drafting = page === 'newarticle'
+  if (loadError) {
+    notify('浏览器存储不可用，请先复制未保存的内容。')
+    return
+  }
+  try {
+    const raw = localStorage.getItem(storageKey)
+    if (raw) syncLibrary(readLibrary(raw))
+  } catch {
+    notify('无法读取最新的笔记，请先复制未保存的内容。')
+    return
+  }
+  if (editConflict) {
+    refreshSaveState()
+    notify('另一标签页已更改此内容。请先复制当前修改，再刷新查看最新内容。')
+    return
+  }
+  const note = activeNote()
+  if (!drafting && !dirty) {
+    render()
+    notify('内容已保存。')
+    return
+  }
+  let nextLibrary
+  let created
+  if (openFolder) {
+    if (!library.folders.includes(openFolder)) return notify('这个文件夹已不存在。')
+    const descriptions = Object.assign(Object.create(null), library.folderDescriptions)
+    if (bodyInput.value) descriptions[openFolder] = bodyInput.value
+    else delete descriptions[openFolder]
+    nextLibrary = { ...library, folderDescriptions: descriptions }
+  } else {
+    if (!drafting && !note) return notify('这篇笔记已不存在。')
+    const title = titleInput.value === note?.title ? note.title : titleInput.value.trim()
+    const folder = drafting ? draftFolder : note.folder
+    const titleChanged = title !== note?.title
+    if (titleChanged && !title) {
+      titleInput.setAttribute('aria-invalid', 'true')
+      notify('请先填写笔记标题。')
+      if (mode === 'read') setMode('edit')
+      titleInput.focus()
+      return
+    }
+    if (folder && !library.folders.includes(folder)) return notify('目标文件夹已不存在。')
+    if (titleChanged && library.notes.some(other => other.id !== note?.id && other.folder === folder && other.title.trim() === title)) {
+      titleInput.setAttribute('aria-invalid', 'true')
+      notify('这个文件夹已有同名笔记，请修改标题。')
+      titleInput.focus()
+      return
+    }
+    if (drafting) {
+      created = newNote(title, bodyInput.value, folder)
+      nextLibrary = { ...library, active: created.id, notes: [created, ...library.notes] }
+    } else {
+      const updated = { ...note, title, body: bodyInput.value, updated: Date.now() }
+      nextLibrary = { ...library, active: note.id, notes: library.notes.map(item => item.id === note.id ? updated : item) }
+    }
+  }
+  if (!save(nextLibrary)) {
+    notify('保存失败，编辑内容还在当前页面。')
+    return
+  }
+  library = nextLibrary
+  setDirty(false)
+  titleInput.removeAttribute('aria-invalid')
+  if (created) {
+    page = 'article'
+    articleId = created.id
+    expandFolder(created.folder)
+    history.replaceState(null, '', pageUrl('article', { id: articleId }))
+  }
+  render()
+  notify(openFolder ? '已保存文件夹介绍' : '已保存笔记')
 }
 function showDialog(title, contents) {
   dialog.innerHTML = '<header class="dialog-title"><h2 id="dialog-title">' + title + '</h2><button class="icon" data-action="close" aria-label="关闭">' + iconMarkup('x') + '</button></header>' + contents
@@ -638,18 +707,23 @@ function removeEmptyFolder(confirmed = false) {
     showDialog('文件夹仍有内容', '<p>请先移动文件夹里的笔记，并清理其中的子文件夹。</p>')
     return
   }
-  if (!confirmed && library.folderDescriptions[path]?.trim()) {
+  if (!confirmed && (library.folderDescriptions[path]?.trim() || (dirty && openFolder === path))) {
     showDialog('删除这个文件夹？', '<p>文件夹介绍也会一起删除。</p><div class="dialog-actions">'
       + '<button class="button" data-action="close">取消</button>'
       + '<button class="button danger" data-action="confirm-delete-folder">确认删除</button></div>')
     return
   }
-  library.folders = library.folders.filter(folder => folder !== path)
-  delete library.folderDescriptions[path]
+  const folderDescriptions = Object.assign(Object.create(null), library.folderDescriptions)
+  delete folderDescriptions[path]
+  const next = { ...library, folders: library.folders.filter(folder => folder !== path), folderDescriptions }
+  if (!save(next)) return
+  library = next
   collapsedFolders.delete(path)
-  const saved = save()
   dialog.close()
-  if (saved && openFolder === path) return location.replace(pageUrl('home'))
+  if (openFolder === path) {
+    setDirty(false)
+    return location.replace(pageUrl('home'))
+  }
   render()
   notify('已删除空文件夹')
 }
@@ -756,35 +830,26 @@ function format(name) {
     bodyInput.setSelectionRange(next, next + placeholder.length)
   }
   bodyInput.focus()
-  updateBody()
+  updateEditor()
 }
 function deleteNote() {
   const note = activeNote()
   if (!note) return
-  library.notes = library.notes.filter(item => item.id !== note.id)
-  library.active = [...library.notes].sort((a, b) => b.updated - a.updated)[0]?.id ?? null
-  const saved = save()
+  const notes = library.notes.filter(item => item.id !== note.id)
+  const active = [...notes].sort((a, b) => b.updated - a.updated)[0]?.id ?? null
+  const next = { ...library, notes, active }
+  if (!save(next)) return
+  library = next
+  setDirty(false)
   dialog.close()
-  if (saved) return location.replace(pageUrl('home'))
-  render()
-  notify('已删除「' + displayTitle(note) + '」')
+  location.replace(pageUrl('home'))
 }
 
 document.addEventListener('click', event => {
-  const noteLink = event.target.closest('a[data-note-link]')
-  if (noteLink) {
-    if (linkedNote(noteLink)) return
+  const missingLink = event.target.closest('#preview .missing-wiki-link')
+  if (missingLink) {
     event.preventDefault()
-    const reference = noteLink.dataset.noteLink.split('#', 1)[0].trim()
-    if (!reference) return
-    const source = openFolder ? { folder: openFolder } : activeNote()
-    const normalized = reference.replace(/^\//, '').replace(/\.md$/i, '')
-    const title = normalized.split('/').at(-1)
-    const folder = reference.includes('/') ? parentFolder(normalized) : source?.folder || ''
-    const ambiguous = !reference.includes('/') && library.notes.some(note => displayTitle(note) === title)
-    if (ambiguous) notify('有同名笔记，请在链接中写出文件夹路径。')
-    else if (folder && !library.folders.includes(folder)) notify('链接指定的文件夹不存在。')
-    else if (title) createLinkedNote(title, folder)
+    notify('找不到链接目标「' + missingLink.dataset.noteLink + '」。请检查名称或填写完整路径。')
     return
   }
   const target = event.target.closest('[data-action]')
@@ -821,6 +886,7 @@ document.addEventListener('click', event => {
     'edit-tag': editTagDialog,
     'syntax-guide': showSyntaxGuide,
     mode: () => setMode(target.dataset.mode),
+    'save-editor': saveEditor,
     import: () => el('files').click(),
     export: () => showDialog('导出笔记', '<div class="dialog-options">'
       + (page === 'article' && activeNote() ? '<button class="button" data-action="export-markdown">' + iconMarkup('file') + '当前笔记（.md）</button>' : '')
@@ -830,15 +896,15 @@ document.addEventListener('click', event => {
       if (note) download(markdownFilename(note), note.body, 'text/markdown;charset=utf-8')
     },
     'export-backup': () => download(backupFormat + '-' + new Date().toISOString().slice(0, 10) + '.json', serializeLibrary(library), 'application/json;charset=utf-8'),
-    'confirm-delete': () => showDialog('删除这篇笔记？', '<p>确认删除后，笔记会从当前笔记库移除。</p><div class="dialog-actions"><button class="button" data-action="close">取消</button><button class="button danger" data-action="delete">确认删除</button></div>'),
+    'confirm-delete': () => showDialog('删除这篇笔记？', '<p>确认删除后，笔记会从当前笔记库移除。' + (dirty ? '当前未保存的修改也会丢失。' : '') + '</p><div class="dialog-actions"><button class="button" data-action="close">取消</button><button class="button danger" data-action="delete">确认删除</button></div>'),
     delete: deleteNote,
     close: () => dialog.close(),
     format: () => format(target.dataset.format),
   }
   actions[target.dataset.action]?.()
 })
-titleInput.addEventListener('input', updateNote)
-bodyInput.addEventListener('input', updateBody)
+titleInput.addEventListener('input', updateEditor)
+bodyInput.addEventListener('input', updateEditor)
 searchInput.addEventListener('input', refreshList)
 el('site-search').addEventListener('submit', event => {
   event.preventDefault()
@@ -861,34 +927,29 @@ document.addEventListener('keydown', event => {
     event.preventDefault()
     searchInput.focus()
   }
-  if (event.key.toLowerCase() === 's') {
+  if (event.key.toLowerCase() === 's' && !dialog.open && !el('writing').hidden) {
     event.preventDefault()
-    if (save()) notify(openFolder && !graphOpen ? '已保存文件夹介绍' : '已保存笔记')
+    saveEditor()
   }
 })
 window.addEventListener('storage', event => {
   if (event.key !== storageKey || !event.newValue || loadError) return
   try {
-    const latest = readLibrary(event.newValue)
-    const previous = activeNote()
-    const previousDescription = library.folderDescriptions[openFolder]
-    library = latest
-    const current = activeNote()
-    if (previous?.id === current?.id && previous?.body === current?.body && previous?.title === current?.title
-        && previous?.folder === current?.folder && previous?.created === current?.created
-        && previous?.updated === current?.updated && !graphOpen
-        && (!openFolder || (library.folders.includes(openFolder) && previousDescription === library.folderDescriptions[openFolder]))) {
+    const raw = localStorage.getItem(storageKey)
+    if (!raw) return
+    syncLibrary(readLibrary(raw))
+    if (dirty) {
       refreshList()
-      refreshNoteTag(current)
-      if (page === 'article' || page === 'folder') updatePreview()
-      document.querySelector('.export').hidden = !(library.notes.length || library.folders.length)
+      refreshNoteTag(activeNote())
+      refreshSaveState()
+      updatePreview()
     } else render()
   } catch {
     notify('无法同步另一个标签页的更改')
   }
 })
 render()
-if (loadError) notify('无法读取原有笔记。新写的内容可以导出。')
+if (loadError) notify('无法读取原有笔记，请保留当前浏览器的网站数据。')
 else if (page === 'article' && activeNote() && articleId !== library.active) {
   library.active = articleId
   save()

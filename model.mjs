@@ -49,6 +49,23 @@ export function findNote(notes, reference, source) {
   return target ? resolve(target) ?? resolve(target.replace(/\.md$/i, '')) : undefined
 }
 
+export function resolveWikiTarget(library, reference, source) {
+  const text = reference.split('#', 1)[0].trim()
+  const folderOnly = text.endsWith('/')
+  const note = folderOnly ? undefined : findNote(library.notes, text, source)
+  if (note) return { type: 'article', id: note.id }
+  const path = text.replace(/^\//, '').replace(/\/$/, '')
+  if (!path) return
+  if (text.startsWith('/') || path.includes('/')) {
+    if (library.folders.includes(path)) return { type: 'folder', path }
+    return
+  }
+  const local = [source?.folder, path].filter(Boolean).join('/')
+  if (library.folders.includes(local)) return { type: 'folder', path: local }
+  const matches = library.folders.filter(folder => folder.split('/').pop() === path)
+  if (matches.length === 1) return { type: 'folder', path: matches[0] }
+}
+
 export function normalizeTag(value) {
   return value.normalize('NFC').trim().replace(/^#+/, '').trim().replace(/ +/g, ' ')
 }
