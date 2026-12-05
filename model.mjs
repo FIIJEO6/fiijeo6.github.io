@@ -150,8 +150,8 @@ export function mergeNotes(notes, incoming) {
 }
 
 export function starterLibrary() {
-  const intro = newNote('欢迎来到林间', [
-    '# 欢迎来到林间',
+  const intro = newNote('欢迎来到墨页', [
+    '# 欢迎来到墨页',
     '',
     '这是你的 Markdown 笔记空间。直接在左边写下想法，右边会同步显示排版后的内容。',
     '',
@@ -165,7 +165,7 @@ export function starterLibrary() {
     '',
     '用「导入文件」打开已有的 Markdown，用右上角的「导出」下载当前笔记或备份整个笔记库。',
   ].join('\n'))
-  const list = newNote('写作清单', '## 本周\n\n- [ ] 写下一个新的想法\n- [ ] 整理一篇旧笔记\n\n[[欢迎来到林间]]')
+  const list = newNote('写作清单', '## 本周\n\n- [ ] 写下一个新的想法\n- [ ] 整理一篇旧笔记\n\n[[欢迎来到墨页]]')
   list.updated -= 86400000
   list.created = list.updated
   return { active: intro.id, folders: ['随手记'], folderDescriptions: Object.create(null), notes: [intro, { ...list, folder: '随手记' }] }

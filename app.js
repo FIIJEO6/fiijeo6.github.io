@@ -712,6 +712,7 @@ document.addEventListener('click', event => {
     'folder-menu': () => folderMenu(target.dataset.path),
     'open-folder': () => {
       openFolder = target.dataset.path
+      expandFolder(openFolder)
       graphOpen = false
       graphs?.hide()
       render()
