@@ -3,7 +3,8 @@ export const previousStorageKeys = ['linjian.notes.v3', 'linjian.notes.v2', 'lin
 export const backupFormat = 'linjian-notes'
 
 export function newNote(title = '', body = '', folder = '') {
-  return { id: crypto.randomUUID(), title, body, folder, tags: [], updated: Date.now() }
+  const created = Date.now()
+  return { id: crypto.randomUUID(), title, body, folder, tags: [], created, updated: created }
 }
 
 export function displayTitle(note) {
@@ -89,12 +90,21 @@ export function readLibrary(serialized) {
     const tags = tagsOf(note)
     return !Array.isArray(tags) || !tags.every(tag => validTag(tag) && tag)
   })) throw new Error('备份包含无效标签')
+  const descriptions = value.folderDescriptions ?? {}
+  if (typeof descriptions !== 'object' || Array.isArray(descriptions)
+      || Object.entries(descriptions).some(([path, body]) => !path || !known.has(path) || typeof body !== 'string')) {
+    throw new Error('备份包含无效的文件夹介绍')
+  }
   return {
     active: typeof value.active === 'string' ? value.active : null,
     folders,
+    folderDescriptions: Object.assign(Object.create(null), descriptions),
     notes: value.notes.map(note => {
-      const { id, title, body, updated, folder } = note
-      return { id, title, body, updated, folder: value.version === 1 ? '' : folder, tags: uniqueTags(tagsOf(note)) }
+      const { id, title, body, created, updated, folder } = note
+      return {
+        id, title, body, updated, folder: value.version === 1 ? '' : folder, tags: uniqueTags(tagsOf(note)),
+        created: Number.isFinite(created) && Math.abs(created) <= 8.64e15 ? created : null,
+      }
     }),
   }
 }
@@ -157,5 +167,6 @@ export function starterLibrary() {
   ].join('\n'))
   const list = newNote('写作清单', '## 本周\n\n- [ ] 写下一个新的想法\n- [ ] 整理一篇旧笔记\n\n[[欢迎来到林间]]')
   list.updated -= 86400000
-  return { active: intro.id, folders: ['随手记'], notes: [intro, { ...list, folder: '随手记' }] }
+  list.created = list.updated
+  return { active: intro.id, folders: ['随手记'], folderDescriptions: Object.create(null), notes: [intro, { ...list, folder: '随手记' }] }
 }

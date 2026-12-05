@@ -41,7 +41,7 @@
     <main>
       <header class="topbar">
         <button class="icon mobile-toggle" data-action="library" aria-label="打开笔记栏" aria-controls="library" aria-expanded="false"><span data-icon="panel"></span></button>
-        <span class="breadcrumb"><span data-icon="file"></span><span id="breadcrumb">笔记</span></span>
+        <span class="breadcrumb"><span id="breadcrumb-icon" data-icon="file"></span><span id="breadcrumb">笔记</span></span>
         <div class="top-actions">
           <button class="icon move" data-action="move" title="移动笔记" aria-label="移动笔记"><span data-icon="folder"></span></button>
           <button class="icon delete" data-action="confirm-delete" title="删除笔记" aria-label="删除笔记"><span data-icon="trash"></span></button>
@@ -51,10 +51,12 @@
       <section id="writing" class="writing" aria-label="编辑笔记">
         <div class="note-header">
           <input id="title" type="text" aria-label="笔记标题" autocomplete="off" maxlength="160" placeholder="未命名笔记">
+          <h1 id="folder-title" tabindex="-1" hidden></h1>
           <div class="note-meta">
             <div class="note-state">
               <span id="save-state" role="status"><span data-icon="check"></span><span>已保存</span></span>
-              <div class="note-tag-tools">
+              <span id="entry-info"><span id="entry-info-label"></span><time id="note-date"></time></span>
+              <div id="note-tag-tools" class="note-tag-tools">
                 <div id="note-tags" class="note-tags" aria-label="当前笔记的标签"></div>
                 <button class="note-tag edit-tag" id="edit-tag" data-action="edit-tag"></button>
               </div>
