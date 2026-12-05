@@ -2,7 +2,25 @@ import { backupFormat, displayTitle, findNote, markdownFilename, mergeNotes, new
 import { createGraph, graphData } from './graph.mjs'
 import { escapeHtml, renderMarkdown, wikiReferences } from './markdown.mjs'
 
+function pageUrl(page, params = {}) {
+  const url = new URL(page === 'home' ? './' : './' + page + '/', import.meta.url)
+  for (const [key, value] of Object.entries(params)) if (value) url.searchParams.set(key, value)
+  return url.href
+}
+
+try {
+  const response = await fetch(new URL('./workspace.html', import.meta.url))
+  if (!response.ok) throw new Error('Unable to load workspace: ' + response.status)
+  document.body.innerHTML = await response.text()
+} catch (error) {
+  document.getElementById('startup').textContent = '墨页加载失败，请刷新页面。'
+  throw error
+}
+for (const image of document.querySelectorAll('img[src="./icon.svg"]')) image.src = new URL('./icon.svg', import.meta.url).href
+for (const link of document.querySelectorAll('[data-route]')) link.href = pageUrl(link.dataset.route)
+
 const icons = {
+  'arrow-right': '<path d="M4 12h15m-6-6 6 6-6 6"/>',
   tag: '<path d="M20 13 13 20a2 2 0 0 1-3 0L3 13V4h9l8 6a2 2 0 0 1 0 3Z"/><circle cx="7.5" cy="8" r="1"/>',
   folder: '<path d="M3 19V5h6l2 3h10v11z"/>',
   'folder-plus': '<path d="M3 19V5h6l2 3h10v11zM12 11v5m-2.5-2.5h5"/>',
@@ -42,33 +60,65 @@ const bodyInput = el('body')
 const searchInput = el('search')
 const dialog = el('dialog')
 const markdownPreview = el('preview')
+let page = document.body.dataset.page
+const params = new URLSearchParams(location.search)
+const graphOpen = page === 'graph'
+let articleId = page === 'article' ? params.get('id') : null
+let pendingDraftAddress = false
+let openFolder = page === 'folder' ? params.get('path') ?? '' : ''
 let mode = mobile.matches ? 'edit' : 'split'
 const collapsedFolders = new Set()
-let selectedTag = ''
-let graphOpen = false
-let openFolder = ''
+const selectedTag = page === 'tags' ? tagKey(params.get('tag')) : ''
+searchInput.value = params.get('q') ?? ''
 let graphScope = 'all'
 let graphs
 let graphNotes = []
 let dialogFolder = ''
 const collator = new Intl.Collator('zh-CN', { numeric: true })
 let loadError = false
+let isNewLibrary = false
 let library
 try {
   const raw = localStorage.getItem(storageKey)
     ?? previousStorageKeys.map(key => localStorage.getItem(key)).find(value => value !== null)
+  isNewLibrary = !raw
   library = raw ? readLibrary(raw) : starterLibrary()
 } catch {
   loadError = true
   library = { notes: [], folders: [], folderDescriptions: Object.create(null), active: null }
 }
 if (!library.notes.some(note => note.id === library.active)) library.active = library.notes[0]?.id ?? null
-function activeNote() { return library.notes.find(note => note.id === library.active) }
+const draftFolder = library.folders.includes(params.get('folder')) ? params.get('folder') : ''
+if (page === 'tags') el('catalog-tags').parentElement.prepend(el('catalog-tags'))
+expandFolder(openFolder || activeNote()?.folder)
+function activeNote() {
+  return library.notes.find(note => note.id === currentNoteId())
+}
+function currentNoteId() {
+  return page === 'article' ? articleId : graphOpen ? params.get('id') || library.active : null
+}
+function updateNavigation() {
+  document.body.dataset.page = page
+  for (const link of document.querySelectorAll('[data-nav]')) {
+    if (link.dataset.nav === page || (link.dataset.nav === 'home' && ['article', 'folder'].includes(page))) {
+      link.setAttribute('aria-current', link.dataset.nav === page ? 'page' : 'location')
+    } else link.removeAttribute('aria-current')
+  }
+  document.querySelector('.site-actions .new').href = pageUrl('newarticle', { folder: openFolder || (page === 'newarticle' ? draftFolder : '') })
+  document.querySelector('[data-nav="graph"]').href = pageUrl('graph', { id: articleId })
+  const last = activeNote()
+  el('leave-graph').href = last ? pageUrl('article', { id: last.id }) : pageUrl('home')
+  el('leave-graph').lastChild.textContent = last ? '返回笔记' : '返回笔记库'
+}
 
 function notify(message) { el('activity').textContent = message }
 function save() {
   const state = el('save-state')
-  if (loadError) return false
+  if (loadError) {
+    state.classList.add('error')
+    state.textContent = '无法保存到浏览器，请导出'
+    return false
+  }
   try {
     localStorage.setItem(storageKey, serializeLibrary(library))
     state.classList.remove('error')
@@ -81,12 +131,11 @@ function save() {
   }
 }
 function noteButton(note, searchable = false) {
-  const button = document.createElement('button')
+  const button = document.createElement('a')
   button.className = 'note-row'
-  button.dataset.action = 'open'
-  button.dataset.id = note.id
+  button.href = pageUrl('article', { id: note.id })
   button.title = notePath(note)
-  if ((!openFolder || graphOpen) && note.id === library.active) button.setAttribute('aria-current', 'page')
+  if (note.id === currentNoteId()) button.setAttribute('aria-current', 'page')
   button.innerHTML = iconMarkup('file') + '<strong></strong>'
   button.querySelector('strong').textContent = displayTitle(note)
   if (searchable && note.folder) {
@@ -104,12 +153,13 @@ function folderTree(foldersByParent, notesByFolder, path = '') {
     const line = document.createElement('div')
     line.className = 'folder-line'
     line.innerHTML = '<button class="icon folder-toggle" data-action="toggle-folder">' + iconMarkup('chevron') + '</button>'
-      + '<button class="folder-row" data-action="open-folder">' + iconMarkup('folder') + '<span class="folder-label"></span></button>'
+      + '<a class="folder-row">' + iconMarkup('folder') + '<span class="folder-label"></span></a>'
       + '<button class="icon folder-more" data-action="folder-menu" title="文件夹操作">' + iconMarkup('more') + '</button>'
     const [toggle, open, more] = line.children
     const name = folder.split('/').at(-1)
     const expanded = !collapsedFolders.has(folder)
-    toggle.dataset.path = open.dataset.path = more.dataset.path = folder
+    toggle.dataset.path = more.dataset.path = folder
+    open.href = pageUrl('folder', { path: folder })
     toggle.setAttribute('aria-expanded', String(expanded))
     toggle.setAttribute('aria-label', (expanded ? '收起' : '展开') + '「' + name + '」')
     toggle.title = toggle.getAttribute('aria-label')
@@ -146,33 +196,23 @@ function tagsInLibrary() {
   }
   return [...groups.values()].sort((a, b) => collator.compare(a.label, b.label))
 }
-function refreshTags() {
-  const tags = tagsInLibrary()
-  if (selectedTag && !tags.some(tag => tag.key === selectedTag)) selectedTag = ''
-  el('library-tags').hidden = !tags.length
-  el('tag-list').replaceChildren(...[
-    { key: '', label: '全部', count: library.notes.length },
-    ...tags,
-  ].map(({ key, label, count }) => {
-    const button = document.createElement('button')
-    button.className = 'tag-filter'
-    button.dataset.action = 'filter-tag'
-    button.dataset.tag = key
-    button.title = label
-    button.setAttribute('aria-pressed', String(key === selectedTag))
-    button.innerHTML = '<span></span><small></small>'
-    button.firstElementChild.textContent = label
-    button.lastElementChild.textContent = count
-    return button
-  }))
+function tagLink(label, key, count) {
+  const link = document.createElement('a')
+  link.className = 'tag-filter'
+  link.href = pageUrl('tags', { tag: key })
+  if (page === 'tags' && key === selectedTag) link.setAttribute('aria-current', 'page')
+  link.innerHTML = '<span></span><small></small>'
+  link.firstElementChild.textContent = label
+  link.lastElementChild.textContent = count
+  link.title = label
+  return link
 }
 function refreshNoteTag(note) {
   const tags = note?.tags || []
   el('note-tags').replaceChildren(...tags.map(tag => {
-    const chip = document.createElement('button')
+    const chip = document.createElement('a')
     chip.className = 'note-tag'
-    chip.dataset.action = 'filter-note-tag'
-    chip.dataset.tag = tagKey(tag)
+    chip.href = pageUrl('tags', { tag: tagKey(tag) })
     chip.title = '查看标签「' + tag + '」下的笔记'
     chip.setAttribute('aria-label', chip.title)
     chip.innerHTML = iconMarkup('tag') + '<span></span>'
@@ -182,25 +222,17 @@ function refreshNoteTag(note) {
   const edit = el('edit-tag')
   edit.innerHTML = iconMarkup(tags.length ? 'pen' : 'tag') + '<span>' + (tags.length ? '编辑标签' : '添加标签') + '</span>'
 }
-function filterByTag(key, fromNote = false) {
-  searchInput.value = ''
-  selectedTag = key
-  refreshList()
-  if (fromNote && mobile.matches) showLibrary(true, false)
-  const button = [...el('tag-list').children].find(item => item.dataset.tag === selectedTag)
-  button?.focus()
-}
-
 function refreshList() {
   const query = searchInput.value.trim().toLocaleLowerCase()
   const notes = [...library.notes].sort((a, b) => b.updated - a.updated)
-  refreshTags()
-  el('notes-heading').textContent = selectedTag ? '标签笔记' : '全部笔记'
+  const tags = tagsInLibrary()
+  el('notes-heading').textContent = query ? '搜索结果' : '全部笔记'
   el('note-count').textContent = notes.length
   const rows = el('notes')
-  if (query || selectedTag) {
-    const matches = notes.filter(note => (!selectedTag || note.tags.some(tag => tagKey(tag) === selectedTag))
-      && (notePath(note) + '\n' + note.body + '\n' + note.tags.join('\n')).toLocaleLowerCase().includes(query))
+  const matches = query
+    ? notes.filter(note => (notePath(note) + '\n' + note.body + '\n' + note.tags.join('\n')).toLocaleLowerCase().includes(query))
+    : notes
+  if (query) {
     el('note-count').textContent = matches.length
     rows.replaceChildren(...matches.map(note => noteButton(note, true)))
   } else {
@@ -220,8 +252,48 @@ function refreshList() {
   if (!rows.childNodes.length) {
     const message = document.createElement('p')
     message.className = 'no-notes'
-    message.textContent = query || selectedTag ? '没有匹配的笔记' : '还没有笔记'
+    message.textContent = query ? '没有匹配的笔记' : '还没有笔记'
     rows.append(message)
+  }
+  if (page === 'home' || page === 'tags') renderCatalog(matches, tags, query)
+}
+
+function renderCatalog(notes, tags, query) {
+  const tagsPage = page === 'tags'
+  const selected = tags.find(tag => tag.key === selectedTag)
+  const matches = selectedTag ? notes.filter(note => note.tags.some(tag => tagKey(tag) === selectedTag)) : tagsPage ? notes.filter(note => note.tags.length) : notes
+  el('catalog-title').textContent = tagsPage ? '标签' : '笔记库'
+  el('catalog-summary').textContent = tagsPage ? tags.length + ' 个标签' : library.notes.length + ' 篇笔记 · ' + library.folders.length + ' 个文件夹'
+  el('catalog-list-title').textContent = selectedTag ? '#' + (selected?.label ?? selectedTag) : tagsPage ? '已添加标签的笔记' : query ? '搜索结果' : '按最近更新'
+  el('catalog-count').textContent = matches.length + ' 篇'
+  el('all-tags').hidden = tagsPage
+  el('tags-empty').hidden = !!tags.length
+  el('tag-list').replaceChildren(...(tagsPage && tags.length ? [tagLink('全部', '', library.notes.filter(note => note.tags.length).length)] : []),
+    ...tags.map(({ key, label, count }) => tagLink(label, key, count)))
+  const resume = el('resume-note')
+  const last = library.notes.find(note => note.id === library.active) ?? notes[0]
+  resume.hidden = tagsPage || !!query || !last
+  if (!resume.hidden) {
+    resume.href = pageUrl('article', { id: last.id })
+    el('resume-title').textContent = displayTitle(last)
+    el('resume-path').textContent = last.folder || '根目录'
+  }
+  const list = el('catalog-notes')
+  list.replaceChildren(...matches.map(note => {
+    const row = document.createElement('article')
+    row.className = 'catalog-row'
+    const link = noteButton(note, true)
+    const chips = document.createElement('div')
+    chips.className = 'catalog-note-tags'
+    chips.append(...note.tags.map(tag => tagLink('#' + tag, tagKey(tag), '')))
+    row.append(link, chips)
+    return row
+  }))
+  if (!matches.length) {
+    const empty = document.createElement('p')
+    empty.className = 'catalog-empty'
+    empty.textContent = query || selectedTag ? '没有匹配的笔记。' : tagsPage ? '还没有添加标签的笔记。' : '还没有笔记。'
+    list.append(empty)
   }
 }
 
@@ -237,7 +309,7 @@ function refreshGraph() {
   el('graph-empty').hidden = !!graph.notes.length
   el('graph-empty').textContent = library.notes.length ? '没有符合当前条件的笔记。' : '新建笔记并添加链接后，就能在这里看到它们。'
   graphs ??= createGraph(el('graph-canvas'), id => selectNote(library.notes.find(note => note.id === id)))
-  graphs.show(graph, library.active, displayTitle, notePath)
+  graphs.show(graph, activeNote()?.id, displayTitle, notePath)
   refreshGraphList()
 }
 function refreshGraphList() {
@@ -254,15 +326,6 @@ function refreshGraphList() {
     list.append(message)
   }
 }
-function setGraph(open) {
-  graphOpen = open
-  if (open) showLibrary(false, false)
-  else graphs?.hide()
-  render()
-  if (open) el('graph-page').querySelector('[data-action="leave-graph"]').focus()
-  else if (openFolder) el('folder-title').focus()
-  else if (activeNote()) titleInput.focus()
-}
 function updatePreview() {
   if (!bodyInput.value.trim()) {
     const placeholder = document.createElement('p')
@@ -272,13 +335,27 @@ function updatePreview() {
     return
   }
   markdownPreview.replaceChildren(renderMarkdown(bodyInput.value))
+  for (const link of markdownPreview.querySelectorAll('a[data-note-link]')) {
+    const note = linkedNote(link)
+    if (note) link.href = pageUrl('article', { id: note.id })
+  }
+}
+function linkedNote(link) {
+  const reference = link.dataset.noteLink.split('#', 1)[0].trim()
+  return findNote(library.notes, reference, openFolder ? { folder: openFolder } : activeNote())
 }
 function refreshMeta(note) {
-  el('breadcrumb').textContent = graphOpen ? '关系图' : openFolder || (note ? notePath(note) : '笔记')
-  el('characters').textContent = (note || openFolder) && !graphOpen ? Array.from(bodyInput.value).length + ' 字符' : ''
+  el('breadcrumb').textContent = {
+    graph: '关系图', tags: '标签', home: '笔记库', newarticle: draftFolder ? draftFolder + ' / 新建笔记' : '新建笔记',
+    folder: openFolder || '文件夹', article: note ? notePath(note) : '笔记',
+  }[page]
+  if (page === 'article' && note) document.title = displayTitle(note) + ' · 墨页'
+  if (openFolder) document.title = openFolder.split('/').at(-1) + ' · 墨页'
+  el('characters').textContent = (note || openFolder || page === 'newarticle') && !graphOpen ? Array.from(bodyInput.value).length + ' 字符' : ''
   const timestamp = note?.created ?? note?.updated
   const time = el('note-date')
   el('entry-info-label').textContent = openFolder ? '文件夹介绍' : note?.created != null ? '创建于 ' : '更新于 '
+  el('entry-info').hidden = !openFolder && !note
   time.hidden = !!openFolder || timestamp == null
   if (!time.hidden) {
     time.dateTime = new Date(timestamp).toISOString()
@@ -296,19 +373,23 @@ function render() {
   if (openFolder && !library.folders.includes(openFolder)) openFolder = ''
   const note = activeNote()
   const showingFolder = !!openFolder
-  el('writing').hidden = (!note && !showingFolder) || graphOpen
+  const drafting = page === 'newarticle'
+  const catalog = page === 'home' || page === 'tags'
+  el('catalog').hidden = !catalog
+  el('writing').hidden = (!note && !showingFolder && !drafting) || graphOpen
   el('writing').setAttribute('aria-label', showingFolder ? '文件夹介绍' : '编辑笔记')
-  el('empty').hidden = !!note || showingFolder || graphOpen
+  el('empty').hidden = catalog || !el('writing').hidden || graphOpen
+  el('empty-title').textContent = page === 'folder' ? '找不到这个文件夹' : '找不到这篇笔记'
   el('graph-page').hidden = !graphOpen
-  document.querySelector('.view-link').setAttribute('aria-pressed', String(graphOpen))
   document.querySelector('.move').hidden = showingFolder || !note || graphOpen
   document.querySelector('.delete').hidden = showingFolder || !note || graphOpen
-  document.querySelector('.export').hidden = graphOpen || !(library.notes.length || library.folders.length)
+  document.querySelector('.export').hidden = !(library.notes.length || library.folders.length)
   el('breadcrumb-icon').innerHTML = svg(graphOpen ? 'network' : showingFolder ? 'folder' : 'file')
   titleInput.hidden = showingFolder
   el('folder-title').hidden = !showingFolder
   el('folder-title').textContent = openFolder.split('/').at(-1)
-  el('note-tag-tools').hidden = showingFolder
+  el('note-tag-tools').hidden = showingFolder || drafting
+  titleInput.placeholder = drafting ? '新笔记标题' : '未命名笔记'
   titleInput.value = note?.title ?? ''
   bodyInput.value = showingFolder ? library.folderDescriptions[openFolder] ?? '' : note?.body ?? ''
   bodyInput.setAttribute('aria-label', showingFolder ? '文件夹介绍正文' : 'Markdown 正文')
@@ -320,11 +401,12 @@ function render() {
   refreshList()
   updatePreview()
   setMode(mode)
+  updateNavigation()
   refreshGraph()
   if (loadError) {
     el('save-state').textContent = '无法读取浏览器存储'
     el('save-state').classList.add('error')
-  }
+  } else if (drafting) el('save-state').textContent = '输入后自动保存'
 }
 function showLibrary(open, focus = true) {
   el('library').classList.toggle('open', open)
@@ -337,34 +419,48 @@ function showLibrary(open, focus = true) {
 }
 function selectNote(note) {
   if (!note) return
-  openFolder = ''
-  library.active = note.id
-  graphOpen = false
-  graphs?.hide()
-  expandFolder(note.folder)
-  save()
-  render()
-  showLibrary(false, false)
+  location.assign(pageUrl('article', { id: note.id }))
 }
 function expandFolder(path) {
   for (let folder = path; folder; folder = parentFolder(folder)) collapsedFolders.delete(folder)
 }
-function createNote(title, folder = '') {
+function createLinkedNote(title, folder) {
   const note = newNote(title, '', folder)
   library.notes.unshift(note)
-  selectedTag = ''
-  searchInput.value = ''
-  if (mode === 'read') mode = mobile.matches ? 'edit' : 'split'
-  selectNote(note)
-  titleInput.focus()
+  if (save()) selectNote(note)
+  else {
+    library.notes.shift()
+    notify('未能保存新笔记，请先导出备份。')
+  }
 }
 function updateNote() {
-  const note = activeNote()
+  let note = activeNote()
+  const drafting = page === 'newarticle'
+  if (drafting && (titleInput.value.trim() || bodyInput.value.trim())) {
+    const folder = library.folders.includes(draftFolder) ? draftFolder : ''
+    note = newNote(titleInput.value, bodyInput.value, folder)
+    library.notes.unshift(note)
+    library.active = articleId = note.id
+    page = 'article'
+    pendingDraftAddress = true
+    expandFolder(folder)
+    updateNavigation()
+    el('note-tag-tools').hidden = false
+    titleInput.placeholder = '未命名笔记'
+    document.querySelector('.move').hidden = false
+    document.querySelector('.delete').hidden = false
+    document.querySelector('.export').hidden = false
+    refreshNoteTag(note)
+  }
   if (!note) return
   note.title = titleInput.value
   note.body = bodyInput.value
   note.updated = Date.now()
-  save()
+  if (page === 'article') library.active = note.id
+  if (save() && pendingDraftAddress) {
+    history.replaceState(null, '', pageUrl('article', { id: note.id }))
+    pendingDraftAddress = false
+  }
   refreshMeta(note)
   refreshList()
   updatePreview()
@@ -530,7 +626,11 @@ function folderForm(path, rename = false) {
       const descriptions = Object.create(null)
       for (const [folder, body] of Object.entries(library.folderDescriptions)) descriptions[rewrite(folder)] = body
       library.folderDescriptions = descriptions
-      openFolder = rewrite(openFolder)
+      const currentPath = rewrite(openFolder)
+      if (currentPath !== openFolder) {
+        openFolder = currentPath
+        history.replaceState(null, '', pageUrl('folder', { path: openFolder }))
+      }
       const collapsed = [...collapsedFolders].map(rewrite)
       collapsedFolders.clear()
       collapsed.forEach(folder => collapsedFolders.add(folder))
@@ -558,8 +658,9 @@ function removeEmptyFolder(confirmed = false) {
   library.folders = library.folders.filter(folder => folder !== path)
   delete library.folderDescriptions[path]
   collapsedFolders.delete(path)
-  save()
+  const saved = save()
   dialog.close()
+  if (saved && openFolder === path) return location.replace(pageUrl('home'))
   render()
   notify('已删除空文件夹')
 }
@@ -639,11 +740,7 @@ async function importFiles(files) {
     addedDescriptions++
   }
   library.notes = merged.notes
-  if (merged.added.length) {
-    selectedTag = ''
-    searchInput.value = ''
-    selectNote(merged.added[0])
-  } else if (addedFolders || addedDescriptions || merged.updatedTags) {
+  if (merged.added.length || addedFolders || addedDescriptions || merged.updatedTags) {
     save()
     render()
   }
@@ -677,8 +774,9 @@ function deleteNote() {
   if (!note) return
   library.notes = library.notes.filter(item => item.id !== note.id)
   library.active = [...library.notes].sort((a, b) => b.updated - a.updated)[0]?.id ?? null
-  save()
+  const saved = save()
   dialog.close()
+  if (saved) return location.replace(pageUrl('home'))
   render()
   notify('已删除「' + displayTitle(note) + '」')
 }
@@ -686,39 +784,26 @@ function deleteNote() {
 document.addEventListener('click', event => {
   const noteLink = event.target.closest('a[data-note-link]')
   if (noteLink) {
+    if (linkedNote(noteLink)) return
     event.preventDefault()
     const reference = noteLink.dataset.noteLink.split('#', 1)[0].trim()
     if (!reference) return
     const source = openFolder ? { folder: openFolder } : activeNote()
-    const note = findNote(library.notes, reference, source)
-    if (note) selectNote(note)
-    else {
-      const normalized = reference.replace(/^\//, '').replace(/\.md$/i, '')
-      const title = normalized.split('/').at(-1)
-      const folder = reference.includes('/') ? parentFolder(normalized) : source?.folder || ''
-      const ambiguous = !reference.includes('/') && library.notes.some(note => displayTitle(note) === title)
-      if (ambiguous) notify('有同名笔记，请在链接中写出文件夹路径。')
-      else if (folder && !library.folders.includes(folder)) notify('链接指定的文件夹不存在。')
-      else if (title) createNote(title, folder)
-    }
+    const normalized = reference.replace(/^\//, '').replace(/\.md$/i, '')
+    const title = normalized.split('/').at(-1)
+    const folder = reference.includes('/') ? parentFolder(normalized) : source?.folder || ''
+    const ambiguous = !reference.includes('/') && library.notes.some(note => displayTitle(note) === title)
+    if (ambiguous) notify('有同名笔记，请在链接中写出文件夹路径。')
+    else if (folder && !library.folders.includes(folder)) notify('链接指定的文件夹不存在。')
+    else if (title) createLinkedNote(title, folder)
     return
   }
   const target = event.target.closest('[data-action]')
   if (!target) return
   const actions = {
     library: () => showLibrary(!el('library').classList.contains('open')),
-    new: () => createNote('', graphOpen ? '' : openFolder),
     'new-folder': () => folderForm(graphOpen ? '' : openFolder),
     'folder-menu': () => folderMenu(target.dataset.path),
-    'open-folder': () => {
-      openFolder = target.dataset.path
-      expandFolder(openFolder)
-      graphOpen = false
-      graphs?.hide()
-      render()
-      showLibrary(false, false)
-      el('folder-title').focus()
-    },
     'toggle-folder': () => {
       const path = target.dataset.path
       if (collapsedFolders.has(path)) collapsedFolders.delete(path)
@@ -728,14 +813,12 @@ document.addEventListener('click', event => {
         .find(button => button.dataset.path === path)
       folderButton?.focus()
     },
-    'new-in-folder': () => { dialog.close(); createNote('', dialogFolder) },
+    'new-in-folder': () => location.assign(pageUrl('newarticle', { folder: dialogFolder })),
     'new-subfolder': () => folderForm(dialogFolder),
     'rename-folder': () => folderForm(dialogFolder, true),
     'delete-folder': () => removeEmptyFolder(),
     'confirm-delete-folder': () => removeEmptyFolder(true),
     move: moveDialog,
-    graph: () => setGraph(!graphOpen),
-    'leave-graph': () => setGraph(false),
     'graph-scope': () => {
       graphScope = target.dataset.scope
       for (const button of document.querySelectorAll('[data-scope]')) {
@@ -746,15 +829,12 @@ document.addEventListener('click', event => {
     'zoom-in': () => graphs?.zoom(1.25),
     'zoom-out': () => graphs?.zoom(.8),
     'fit-graph': () => graphs?.fit(),
-    'filter-tag': () => filterByTag(target.dataset.tag),
-    'filter-note-tag': () => filterByTag(target.dataset.tag, true),
     'edit-tag': editTagDialog,
     'syntax-guide': showSyntaxGuide,
-    open: () => selectNote(library.notes.find(note => note.id === target.dataset.id)),
     mode: () => setMode(target.dataset.mode),
     import: () => el('files').click(),
     export: () => showDialog('导出笔记', '<div class="dialog-options">'
-      + (activeNote() && !openFolder ? '<button class="button" data-action="export-markdown">' + iconMarkup('file') + '当前笔记（.md）</button>' : '')
+      + (page === 'article' && activeNote() ? '<button class="button" data-action="export-markdown">' + iconMarkup('file') + '当前笔记（.md）</button>' : '')
       + '<button class="button" data-action="export-backup">' + iconMarkup('database') + '全部笔记备份（.json）</button></div>'),
     'export-markdown': () => {
       const note = activeNote()
@@ -771,6 +851,13 @@ document.addEventListener('click', event => {
 titleInput.addEventListener('input', updateNote)
 bodyInput.addEventListener('input', updateBody)
 searchInput.addEventListener('input', refreshList)
+el('site-search').addEventListener('submit', event => {
+  event.preventDefault()
+  const q = searchInput.value.trim()
+  if (page === 'home' || page === 'tags') {
+    history.replaceState(null, '', pageUrl(page, { q, tag: selectedTag }))
+  } else location.assign(pageUrl('home', { q }))
+})
 el('graph-query').addEventListener('input', refreshGraphList)
 el('graph-isolates').addEventListener('change', refreshGraph)
 el('files').addEventListener('change', event => {
@@ -783,7 +870,6 @@ document.addEventListener('keydown', event => {
   if (!(event.metaKey || event.ctrlKey)) return
   if (event.key.toLowerCase() === 'k') {
     event.preventDefault()
-    if (mobile.matches) showLibrary(true, false)
     searchInput.focus()
   }
   if (event.key.toLowerCase() === 's') {
@@ -797,10 +883,7 @@ window.addEventListener('storage', event => {
     const latest = readLibrary(event.newValue)
     const previous = activeNote()
     const previousDescription = library.folderDescriptions[openFolder]
-    library = {
-      ...latest,
-      active: latest.notes.some(note => note.id === previous?.id) ? previous.id : latest.active,
-    }
+    library = latest
     const current = activeNote()
     if (previous?.id === current?.id && previous?.body === current?.body && previous?.title === current?.title
         && previous?.folder === current?.folder && previous?.created === current?.created
@@ -808,6 +891,7 @@ window.addEventListener('storage', event => {
         && (!openFolder || (library.folders.includes(openFolder) && previousDescription === library.folderDescriptions[openFolder]))) {
       refreshList()
       refreshNoteTag(current)
+      if (page === 'article' || page === 'folder') updatePreview()
       document.querySelector('.export').hidden = !(library.notes.length || library.folders.length)
     } else render()
   } catch {
@@ -816,4 +900,8 @@ window.addEventListener('storage', event => {
 })
 render()
 if (loadError) notify('无法读取原有笔记。新写的内容可以导出。')
-else save()
+else if (page === 'article' && activeNote() && articleId !== library.active) {
+  library.active = articleId
+  save()
+} else if (isNewLibrary) save()
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload() })
