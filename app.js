@@ -340,6 +340,21 @@ function showDialog(title, contents) {
   dialog.innerHTML = '<header class="dialog-title"><h2 id="dialog-title">' + title + '</h2><button class="icon" data-action="close" aria-label="关闭">' + iconMarkup('x') + '</button></header>' + contents
   if (!dialog.open) dialog.showModal()
 }
+function showSyntaxGuide() {
+  const examples = [
+    ['强调与任务', '**重点**　*斜体*　~~删去~~\n- [ ] 检查复杂度'],
+    ['公式', '$a_i$　行内公式\n$$\n\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}\n$$'],
+    ['代码高亮', '```cpp line-numbers lines=2-3\nint main() {\n  return 0;\n}\n```'],
+    ['合并单元格与 Tuack 表格', '::cute-table{tuack}\n\n| 组别 | 范围 | 约束 |\n| --- | :---: | ---: |\n| A | $n \\le 50$ | 有向图 |\n| ^ | $n \\le 100$ | < |'],
+    ['对齐与引言', ':::align{center}\n题解概要\n:::\n\n:::epigraph[读书笔记]\n先写不变量，再处理边界。\n:::'],
+    ['折叠框', ':::info[提示]{open}\n写出初始状态。\n:::\n\n:::warning[边界]\n别忘了空区间。\n:::'],
+    ['B 站视频', '![视频讲解](bilibili:BV1xx411c7mD?p=2&t=10)'],
+  ]
+  showDialog('Markdown 语法速查', '<div class="syntax-examples">'
+    + examples.map(([label, example]) => '<section><h3>' + label + '</h3><pre><code>' + escapeHtml(example) + '</code></pre></section>').join('')
+    + '<p><a href="https://help.luogu.com.cn/rules/academic/handbook/markdown" target="_blank" rel="noopener noreferrer">查看洛谷 Markdown 手册</a></p></div>')
+}
+
 function editTagDialog() {
   const note = activeNote()
   if (!note) return
@@ -662,6 +677,7 @@ document.addEventListener('click', event => {
     'filter-tag': () => filterByTag(target.dataset.tag),
     'filter-note-tag': () => filterByTag(target.dataset.tag, true),
     'edit-tag': editTagDialog,
+    'syntax-guide': showSyntaxGuide,
     open: () => selectNote(library.notes.find(note => note.id === target.dataset.id)),
     mode: () => setMode(target.dataset.mode),
     import: () => el('files').click(),

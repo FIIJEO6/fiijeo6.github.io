@@ -1,8 +1,10 @@
-export function escapeHtml(text) {
-  return text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
-}
+import { escapeHtml, luoguExtensions, luoguRenderer, prepareVideo } from './luogu-markdown.mjs'
+import { prepareCode } from './code-preview.mjs'
+
+export { escapeHtml }
 
 const inlineFormula = /^\$(?![\s$])((?:\\[^\n]|[^\\$\n])+?)\$(?![\d$])/u
+const inlineDollars = /^\$\$(?!\$)((?:\\[^\n]|[^\\$\n])+?)\$\$(?!\$)/
 const inlineParentheses = /^\\\(((?:\\(?!\))[^\n]|[^\\\n])*?)\\\)/
 const displayDollars = /^ {0,3}\$\$(?!\$)((?:\\[\s\S]|[^\\])*?)\$\$(?!\$)[ \t]*(?:\r?\n|$)/
 const displayBrackets = /^ {0,3}\\\[((?:\\(?!\])[\s\S]|[^\\])*?)\\\][ \t]*(?:\r?\n|$)/
@@ -13,13 +15,14 @@ function formula(match, type, display = false) {
   return { type, raw: match[0], expression, display }
 }
 function mathPlaceholder(token) {
-  const tag = token.display ? 'div' : 'span'
-  return '<' + tag + ' data-formula="' + escapeHtml(token.expression) + '">'
+  const tag = token.type === 'mathBlock' ? 'div' : 'span'
+  return '<' + tag + ' data-formula="' + escapeHtml(token.expression) + '"' + (token.display ? ' data-math-display' : '') + '>'
     + escapeHtml(token.raw.trim()) + '</' + tag + '>'
 }
 
 const parser = new window.marked.Marked({
-  extensions: [{
+  renderer: luoguRenderer,
+  extensions: [...luoguExtensions, {
     name: 'wikilink',
     level: 'inline',
     start: text => text.indexOf('[['),
@@ -44,6 +47,8 @@ const parser = new window.marked.Marked({
     level: 'inline',
     start: text => text.search(/\$|\\\(/),
     tokenizer(text) {
+      const display = inlineDollars.exec(text)
+      if (display) return formula(display, 'mathInline', true)
       const match = inlineFormula.exec(text) ?? inlineParentheses.exec(text)
       if (match?.[0].startsWith('$') && /\s$/u.test(match[1])) return
       return formula(match, 'mathInline')
@@ -60,7 +65,8 @@ const allowedTags = [
   'time', 'tr', 'u', 'ul', 'var', 'wbr',
 ]
 const allowedAttributes = [
-  'align', 'alt', 'checked', 'colspan', 'data-formula', 'data-note-link', 'datetime', 'disabled', 'height',
+  'align', 'alt', 'checked', 'colspan', 'data-formula', 'data-math-display', 'data-note-link', 'datetime', 'disabled', 'height',
+  'data-md-align', 'data-md-code', 'data-md-epigraph', 'data-md-fold', 'data-md-tuack', 'data-md-video',
   'href', 'open', 'reversed', 'rowspan', 'scope', 'src', 'start', 'title', 'type', 'value', 'width',
 ]
 
@@ -82,13 +88,15 @@ export function renderMarkdown(markdown) {
   for (const item of fragment.querySelectorAll('div[data-formula], span[data-formula]')) {
     try {
       window.katex.render(item.dataset.formula, item, {
-        displayMode: item.tagName === 'DIV', throwOnError: false, trust: false, maxExpand: 500, maxSize: 18,
+        displayMode: item.hasAttribute('data-math-display'), throwOnError: false, trust: false, maxExpand: 500, maxSize: 18,
       })
     } catch {
       item.classList.add('formula-error')
     }
     item.removeAttribute('data-formula')
   }
+  for (const block of fragment.querySelectorAll('pre[data-md-code]')) prepareCode(block)
+  for (const video of fragment.querySelectorAll('span[data-md-video]')) prepareVideo(video)
   return fragment
 }
 

@@ -23,6 +23,22 @@
 - 独立公式用 `$$ … $$` 或 `\[ … \]`。把起止符放在单独的行，可以写多行公式。
 - 可以在 Markdown 正文里直接写 `<details>`、`<table>`、`<mark>`、`<sub>`、`<sup>` 等常用 HTML，也可以导入 HTML 文件。预览会过滤脚本、内嵌网页、内联样式和事件属性。
 
+## 洛谷 Markdown 兼容
+
+编辑器工具栏的「?」可查看题解常用语法。基础 CommonMark 和 GFM 语法（包括任务列表、表格、引用式链接和删除线）可直接使用。下面的扩展按[洛谷 Markdown 格式手册](https://help.luogu.com.cn/rules/academic/handbook/markdown)实现。
+
+| 功能 | 写法 |
+| --- | --- |
+| 代码高亮 | 围栏后写语言，例如 `cpp`、`python` 或 `pascal`。省略时使用 C++ |
+| 行号与高亮 | 围栏首行可加 `line-numbers lines=2-4`。代码块右上角可以复制代码 |
+| 合并表格 | 在单元格中单独写 `^` 向上合并，写 `<` 向左合并 |
+| Tuack 表格 | 在表格前加一行 `::cute-table{tuack}`，可和合并写法一起用 |
+| 对齐 | 用 `:::align{center}` 或 `:::align{right}` 开始，以 `:::` 结束 |
+| 引言 | 用 `:::epigraph[署名]` 开始，以 `:::` 结束 |
+| 折叠框 | 用 `:::info[标题]` 开始，以 `:::` 结束。还支持 `success`、`warning` 和 `error`、标题公式、`{open}` 默认展开。嵌套时外层比内层多一个冒号 |
+| B 站视频 | `![讲解](bilibili:BV1xx411c7mD?p=2&t=10)`。也支持 AV 号，点击「加载视频」后连接 B 站 |
+| 洛谷链接 | `@[用户名](luogu://user/123)` 和 `[题目](luogu://problem/P1000)` 可跳转到洛谷页面 |
+
 ## 文件夹与关系图
 
 - 点击侧栏的「新建文件夹」按钮创建文件夹。在文件夹的菜单里可以新建笔记、创建子文件夹或重命名。用笔记右上角的文件夹按钮更改笔记位置。
@@ -46,8 +62,9 @@ python3 -m http.server 3000 --bind 127.0.0.1
 | `app.js` | 编辑、搜索、预览及导入导出的交互 |
 | `graph.mjs` | 图谱数据、布局与画布交互 |
 | `markdown.mjs` | Markdown、HTML、KaTeX 预览和双链解析 |
+| `luogu-markdown.mjs`、`code-preview.mjs` | 洛谷扩展语法、视频和代码块渲染 |
 | `model.mjs` | 笔记数据、备份格式和导入合并逻辑 |
-| `vendor/` | Markdown 解析、HTML 清理、KaTeX 库和字体及其许可证 |
+| `vendor/` | Markdown 解析、HTML 清理、语法高亮、KaTeX 库和字体及其许可证 |
 
 ## 发布
 
