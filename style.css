@@ -36,7 +36,8 @@ body {
   display: grid; grid-template-rows: auto minmax(0, 1fr);
   margin: 0; min-width: 290px; height: 100dvh;
 }
-#startup { padding: 20px; color: var(--muted); }
+#startup { padding: 24px var(--gutter); color: var(--muted); }
+body[data-starting] .topbar, body[data-starting] .library { visibility: hidden; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, [tabindex]:focus-visible {

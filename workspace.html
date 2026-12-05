@@ -26,6 +26,11 @@
     </aside>
     <div class="scrim" data-action="library" hidden></div>
     <main>
+      <div id="startup" role="status">
+        <p id="startup-message">正在打开墨页…</p>
+        <button id="startup-retry" class="button" type="button" hidden>重新加载</button>
+        <noscript><p>请启用 JavaScript 后使用墨页。</p></noscript>
+      </div>
       <header class="topbar">
         <button class="icon mobile-toggle" data-action="library" aria-label="打开笔记栏" aria-controls="library" aria-expanded="false"><span data-icon="panel"></span></button>
         <span class="breadcrumb"><span id="breadcrumb-icon" data-icon="file"></span><span id="breadcrumb">笔记</span></span>

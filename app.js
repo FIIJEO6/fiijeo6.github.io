@@ -8,17 +8,6 @@ function pageUrl(page, params = {}) {
   return url.href
 }
 
-try {
-  const response = await fetch(new URL('./workspace.html', import.meta.url))
-  if (!response.ok) throw new Error('Unable to load workspace: ' + response.status)
-  document.body.innerHTML = await response.text()
-} catch (error) {
-  document.getElementById('startup').textContent = '墨页加载失败，请刷新页面。'
-  throw error
-}
-for (const image of document.querySelectorAll('img[src="./icon.svg"]')) image.src = new URL('./icon.svg', import.meta.url).href
-for (const link of document.querySelectorAll('[data-route]')) link.href = pageUrl(link.dataset.route)
-
 const icons = {
   'arrow-right': '<path d="M4 12h15m-6-6 6 6-6 6"/>',
   tag: '<path d="M20 13 13 20a2 2 0 0 1-3 0L3 13V4h9l8 6a2 2 0 0 1 0 3Z"/><circle cx="7.5" cy="8" r="1"/>',

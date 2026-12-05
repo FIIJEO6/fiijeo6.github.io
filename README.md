@@ -61,7 +61,7 @@ python3 -m http.server 3000 --bind 127.0.0.1
 | 文件 | 用途 |
 | --- | --- |
 | 各目录的 `index.html` | GitHub Pages 可直接访问的页面入口 |
-| `workspace.html` | 共用导航、笔记库、编辑器和关系图界面 |
+| `workspace.html` | 共用的页面模板，修改后运行 `node scripts/build-pages.mjs` 更新各页面入口 |
 | `style.css` | 页面样式和响应式布局 |
 | `app.js` | 编辑、搜索、预览及导入导出的交互 |
 | `graph.mjs` | 图谱数据、布局与画布交互 |
