@@ -9,7 +9,7 @@
   <title>新建笔记 · 墨页</title>
   <link rel="icon" href="../icon.svg">
   <link rel="stylesheet" href="../vendor/katex/katex.min.css">
-  <link rel="stylesheet" href="../style.css?v=25be27d2a8cf">
+  <link rel="stylesheet" href="../style.css?v=587b595e9fb8">
   <script defer src="../vendor/marked.js"></script>
   <script defer src="../vendor/purify.js"></script>
   <script defer src="../vendor/katex/katex.min.js"></script>
@@ -82,10 +82,10 @@
       <section id="writing" hidden class="writing" aria-label="编辑笔记">
         <div class="note-header">
           <input id="title" type="text" aria-label="笔记标题" autocomplete="off" maxlength="160" placeholder="未命名笔记">
-          <h1 id="folder-title" hidden><button type="button" class="folder-title-button" data-action="rename-open-folder" aria-haspopup="dialog" title="点击重命名文件夹"><span id="folder-title-text"></span><span data-icon="pen"></span></button></h1>
           <div class="note-meta">
             <div class="note-state">
               <span id="save-state" role="status"><span data-icon="check"></span><span>已保存</span></span>
+              <label id="autosave-setting" hidden><input type="checkbox" id="autosave-toggle" role="switch">自动保存</label>
               <span id="entry-info"><span id="entry-info-label"></span><time id="note-date"></time></span>
               <div id="note-tag-tools" class="note-tag-tools">
                 <div id="note-tags" class="note-tags" aria-label="当前笔记的标签"></div>
@@ -192,7 +192,7 @@
     })()
   </script>
   <script type="module">
-    import('../app.js?v=816f2c390ebd').then(function () {
+    import('../app.js?v=91cbb392ae03').then(function () {
       clearTimeout(window.moyeStartupTimer)
       document.getElementById('startup').hidden = true
       document.body.removeAttribute('data-starting')

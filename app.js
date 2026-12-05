@@ -55,7 +55,9 @@ const graphOpen = page === 'graph'
 let articleId = page === 'article' ? params.get('id') : null
 let dirty = false
 let editConflict = false
-let folderSaveTimer
+const autosaveKey = 'linjian.autosave'
+const autosaveToggle = el('autosave-toggle')
+let autosaveTimer
 let composing = false
 let openFolder = page === 'folder' ? params.get('path') ?? '' : ''
 let mode = mobile.matches ? 'edit' : 'split'
@@ -71,6 +73,7 @@ let loadError = false
 let isNewLibrary = false
 let library
 try {
+  autosaveToggle.checked = localStorage.getItem(autosaveKey) === 'on'
   const raw = localStorage.getItem(storageKey)
     ?? previousStorageKeys.map(key => localStorage.getItem(key)).find(value => value !== null)
   isNewLibrary = !raw
@@ -395,13 +398,12 @@ function render() {
   document.querySelector('.delete').hidden = showingFolder || !note || graphOpen
   document.querySelector('.export').hidden = !(library.notes.length || library.folders.length)
   el('breadcrumb-icon').innerHTML = svg(graphOpen ? 'network' : showingFolder ? 'folder' : 'file')
-  titleInput.hidden = showingFolder
-  el('folder-title').hidden = !showingFolder
-  el('folder-title-text').textContent = openFolder.split('/').at(-1)
+  titleInput.setAttribute('aria-label', showingFolder ? '文件夹名称' : '笔记标题')
+  titleInput.maxLength = showingFolder ? 100 : 160
   el('note-tag-tools').hidden = showingFolder || drafting
-  titleInput.placeholder = drafting ? '新笔记标题' : '未命名笔记'
+  titleInput.placeholder = showingFolder ? '文件夹名称' : drafting ? '新笔记标题' : '未命名笔记'
   if (!dirty) {
-    titleInput.value = note?.title ?? ''
+    titleInput.value = showingFolder ? folderName(openFolder) : note?.title ?? ''
     bodyInput.value = showingFolder ? library.folderDescriptions[openFolder] ?? '' : note?.body ?? ''
     bodyInput.scrollTop = 0
     markdownPreview.scrollTop = 0
@@ -435,7 +437,7 @@ function expandFolder(path) {
   for (let folder = path; folder; folder = parentFolder(folder)) collapsedFolders.delete(folder)
 }
 function warnUnsaved(event) {
-  flushFolderSave()
+  flushAutosave()
   if (!dirty) return
   event.preventDefault()
   event.returnValue = true
@@ -444,7 +446,7 @@ function setDirty(value) {
   dirty = value
   if (dirty) window.addEventListener('beforeunload', warnUnsaved)
   else {
-    clearTimeout(folderSaveTimer)
+    clearTimeout(autosaveTimer)
     editConflict = false
     window.removeEventListener('beforeunload', warnUnsaved)
   }
@@ -460,23 +462,34 @@ function refreshSaveState() {
   const button = el('save-editor')
   button.hidden = el('writing').hidden
   button.textContent = page === 'newarticle' ? '保存笔记' : '保存'
+  el('autosave-setting').hidden = button.hidden || page === 'newarticle'
 }
 function updateEditor() {
   const note = activeNote()
   const originalBody = openFolder ? library.folderDescriptions[openFolder] ?? '' : note?.body ?? ''
-  setDirty(editConflict || bodyInput.value !== originalBody || (!openFolder && titleInput.value !== (note?.title ?? '')))
+  const originalTitle = openFolder ? folderName(openFolder) : note?.title ?? ''
+  setDirty(editConflict || bodyInput.value !== originalBody || titleInput.value !== originalTitle)
   refreshSaveState()
   el('activity').textContent = ''
   titleInput.removeAttribute('aria-invalid')
   refreshMeta(note)
   updatePreview()
-  clearTimeout(folderSaveTimer)
-  if (openFolder && dirty && !editConflict && !composing) {
-    folderSaveTimer = setTimeout(flushFolderSave, 500)
-  }
+  scheduleAutosave()
 }
-function flushFolderSave() {
-  if (openFolder && dirty && !composing && !editConflict) saveEditor(true)
+function canAutosave() {
+  return autosaveToggle.checked && (openFolder || page === 'article') && dirty && !composing && !editConflict
+}
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer)
+  if (canAutosave()) autosaveTimer = setTimeout(flushAutosave, 500)
+}
+function flushAutosave() {
+  if (canAutosave()) saveEditor(true)
+}
+function titleError(message, automatic) {
+  titleInput.setAttribute('aria-invalid', 'true')
+  notify(message)
+  if (!automatic) titleInput.focus()
 }
 function syncLibrary(latest) {
   if (dirty && openFolder) {
@@ -490,7 +503,7 @@ function syncLibrary(latest) {
   library = latest
 }
 function saveEditor(automatic = false) {
-  clearTimeout(folderSaveTimer)
+  clearTimeout(autosaveTimer)
   if (el('writing').hidden) return
   const drafting = page === 'newarticle'
   if (loadError) {
@@ -517,30 +530,30 @@ function saveEditor(automatic = false) {
   }
   let nextLibrary
   let created
+  let nextFolder = openFolder
   if (openFolder) {
     if (!library.folders.includes(openFolder)) return notify('这个文件夹已不存在。')
+    const name = titleInput.value.trim()
+    const parent = parentFolder(openFolder)
+    nextFolder = [parent, name].filter(Boolean).join('/')
+    const error = folderNameError(name, nextFolder, openFolder)
+    if (error) return titleError(error, automatic)
     const descriptions = Object.assign(Object.create(null), library.folderDescriptions)
     if (bodyInput.value) descriptions[openFolder] = bodyInput.value
     else delete descriptions[openFolder]
     nextLibrary = { ...library, folderDescriptions: descriptions }
+    if (nextFolder !== openFolder) nextLibrary = renameInLibrary(nextLibrary, openFolder, nextFolder)
   } else {
     if (!drafting && !note) return notify('这篇笔记已不存在。')
     const title = titleInput.value === note?.title ? note.title : titleInput.value.trim()
     const folder = drafting ? draftFolder : note.folder
     const titleChanged = title !== note?.title
     if (titleChanged && !title) {
-      titleInput.setAttribute('aria-invalid', 'true')
-      notify('请先填写笔记标题。')
-      if (mode === 'read') setMode('edit')
-      titleInput.focus()
-      return
+      return titleError('请先填写笔记标题。', automatic)
     }
     if (folder && !library.folders.includes(folder)) return notify('目标文件夹已不存在。')
     if (titleChanged && library.notes.some(other => other.id !== note?.id && other.folder === folder && other.title.trim() === title)) {
-      titleInput.setAttribute('aria-invalid', 'true')
-      notify('这个文件夹已有同名笔记，请修改标题。')
-      titleInput.focus()
-      return
+      return titleError('这个文件夹已有同名笔记，请修改标题。', automatic)
     }
     if (drafting) {
       created = newNote(title, bodyInput.value, folder)
@@ -555,6 +568,7 @@ function saveEditor(automatic = false) {
     return
   }
   library = nextLibrary
+  if (nextFolder !== openFolder) finishFolderRename(openFolder, nextFolder)
   setDirty(false)
   titleInput.removeAttribute('aria-invalid')
   if (created) {
@@ -564,7 +578,16 @@ function saveEditor(automatic = false) {
     history.replaceState(null, '', pageUrl('article', { id: articleId }))
   }
   if (automatic) {
+    const savedNote = activeNote()
+    const title = openFolder ? folderName(openFolder) : savedNote.title
+    if (titleInput.value !== title) titleInput.value = title
     refreshSaveState()
+    refreshMeta(savedNote)
+    refreshList()
+    updateNavigation()
+    updatePreview()
+    refreshArticleGraph()
+    notify('')
     return
   }
   render()
@@ -683,8 +706,40 @@ function folderOptions(selected) {
     '<option value="' + escapeHtml(path) + '"' + (path === selected ? ' selected' : '')
       + '>' + escapeHtml(path || '根目录') + '</option>').join('')
 }
+function folderName(path) {
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+function folderNameError(name, next, previous) {
+  if (!validFolderName(name)) return '请输入有效的文件夹名称。'
+  if (library.folders.some(folder => folder !== previous && folder.toLocaleLowerCase() === next.toLocaleLowerCase())) {
+    return '此位置已有同名文件夹。'
+  }
+}
+function renamedFolder(folder, path, next) {
+  return folder === path || folder.startsWith(path + '/') ? next + folder.slice(path.length) : folder
+}
+function renameInLibrary(data, path, next) {
+  const rewrite = folder => renamedFolder(folder, path, next)
+  const descriptions = Object.create(null)
+  for (const [folder, body] of Object.entries(data.folderDescriptions)) descriptions[rewrite(folder)] = body
+  return {
+    ...data, folders: data.folders.map(rewrite), folderDescriptions: descriptions,
+    notes: data.notes.map(note => ({ ...note, folder: rewrite(note.folder) })),
+  }
+}
+function finishFolderRename(path, next) {
+  const currentPath = renamedFolder(openFolder, path, next)
+  if (currentPath !== openFolder) {
+    openFolder = currentPath
+    history.replaceState(null, '', pageUrl('folder', { path: openFolder }))
+  }
+  const collapsed = [...collapsedFolders].map(folder => renamedFolder(folder, path, next))
+  collapsedFolders.clear()
+  collapsed.forEach(folder => collapsedFolders.add(folder))
+  expandFolder(next)
+}
 function folderForm(path, rename = false) {
-  const initialName = rename ? path.split('/').at(-1) : ''
+  const initialName = rename ? folderName(path) : ''
   showDialog(rename ? '重命名文件夹' : '新建文件夹', '<form id="folder-form" class="dialog-form">'
     + '<label>文件夹名称<input name="name" required maxlength="100" value="' + escapeHtml(initialName) + '"></label>'
     + (rename ? '' : '<label>位置<select name="parent">' + folderOptions(path) + '</select></label>')
@@ -699,17 +754,6 @@ function folderForm(path, rename = false) {
     const parent = rename ? parentFolder(path) : form.elements.namedItem('parent').value
     const next = [parent, name].filter(Boolean).join('/')
     const error = form.querySelector('.form-error')
-    if (!validFolderName(name)) {
-      error.textContent = '请输入有效的文件夹名称。'
-      return
-    }
-    if (rename && dirty && (openFolder === path || openFolder.startsWith(path + '/'))) {
-      flushFolderSave()
-      if (dirty) {
-        error.textContent = '请先保存文件夹介绍，再重命名。'
-        return
-      }
-    }
     try {
       const raw = localStorage.getItem(storageKey)
       if (raw) syncLibrary(readLibrary(raw))
@@ -726,31 +770,23 @@ function folderForm(path, rename = false) {
       return
     }
     if (rename && path === next) return dialog.close()
-    if (library.folders.some(folder => folder.toLocaleLowerCase() === next.toLocaleLowerCase() && (!rename || folder !== path))) {
-      error.textContent = '此位置已有同名文件夹。'
+    const validation = folderNameError(name, next, rename ? path : undefined)
+    if (validation) {
+      error.textContent = validation
       return
     }
     if (rename) {
-      const rewrite = folder => folder === path || folder.startsWith(path + '/') ? next + folder.slice(path.length) : folder
-      const descriptions = Object.create(null)
-      for (const [folder, body] of Object.entries(library.folderDescriptions)) descriptions[rewrite(folder)] = body
-      const renamed = {
-        ...library, folders: library.folders.map(rewrite), folderDescriptions: descriptions,
-        notes: library.notes.map(note => ({ ...note, folder: rewrite(note.folder) })),
+      if (dirty && openFolder && renamedFolder(openFolder, path, next) !== openFolder) {
+        error.textContent = '请先保存当前文件夹的修改，再通过菜单重命名。'
+        return
       }
+      const renamed = renameInLibrary(library, path, next)
       if (!save(renamed)) {
         error.textContent = '无法保存文件夹名称，请重试。'
         return
       }
       library = renamed
-      const currentPath = rewrite(openFolder)
-      if (currentPath !== openFolder) {
-        openFolder = currentPath
-        history.replaceState(null, '', pageUrl('folder', { path: openFolder }))
-      }
-      const collapsed = [...collapsedFolders].map(rewrite)
-      collapsedFolders.clear()
-      collapsed.forEach(folder => collapsedFolders.add(folder))
+      finishFolderRename(path, next)
     } else {
       const created = { ...library, folders: [...library.folders, next] }
       if (!save(created)) {
@@ -935,7 +971,6 @@ document.addEventListener('click', event => {
     'new-in-folder': () => location.assign(pageUrl('newarticle', { folder: dialogFolder })),
     'new-subfolder': () => folderForm(dialogFolder),
     'rename-folder': () => folderForm(dialogFolder, true),
-    'rename-open-folder': () => folderForm(openFolder, true),
     'delete-folder': () => removeEmptyFolder(),
     'confirm-delete-folder': () => removeEmptyFolder(true),
     move: moveDialog,
@@ -962,18 +997,28 @@ document.addEventListener('click', event => {
   }
   actions[target.dataset.action]?.()
 })
-titleInput.addEventListener('input', updateEditor)
-bodyInput.addEventListener('input', updateEditor)
-bodyInput.addEventListener('compositionstart', () => {
-  composing = true
-  clearTimeout(folderSaveTimer)
-})
-bodyInput.addEventListener('compositionend', () => {
-  composing = false
-  updateEditor()
+for (const field of [titleInput, bodyInput]) {
+  field.addEventListener('input', updateEditor)
+  field.addEventListener('compositionstart', () => {
+    composing = true
+    clearTimeout(autosaveTimer)
+  })
+  field.addEventListener('compositionend', () => {
+    composing = false
+    updateEditor()
+  })
+}
+autosaveToggle.addEventListener('change', () => {
+  try {
+    localStorage.setItem(autosaveKey, autosaveToggle.checked ? 'on' : 'off')
+  } catch {
+    autosaveToggle.checked = !autosaveToggle.checked
+    notify('无法保存自动保存设置，请重试。')
+  }
+  scheduleAutosave()
 })
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) flushFolderSave()
+  if (document.hidden) flushAutosave()
 })
 searchInput.addEventListener('input', refreshList)
 el('site-search').addEventListener('submit', event => {
@@ -1007,6 +1052,11 @@ document.addEventListener('keydown', event => {
   }
 })
 window.addEventListener('storage', event => {
+  if (event.key === autosaveKey) {
+    autosaveToggle.checked = event.newValue === 'on'
+    scheduleAutosave()
+    return
+  }
   if (event.key !== storageKey || !event.newValue || loadError) return
   try {
     const raw = localStorage.getItem(storageKey)
