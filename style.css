@@ -220,7 +220,7 @@ dialog::backdrop { background: #261b3b58; }
   padding: 2px 6px; border: 1px solid #e1d9f0; border-radius: 6px; background: #f9f7fe;
   color: #514476; font-size: .8125rem; line-height: 1.15;
 }
-.tag-filter span, #note-tag-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tag-filter span, .note-tag > span:not([data-icon]) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tag-filter small { color: #655b7b; font-size: .75rem; }
 .tag-filter:hover, .note-tag:hover, .tag-filter[aria-pressed="true"] { background: #e9e1ff; border-color: #d7c8f7; color: var(--accent-dark); }
 .note-meta { flex-wrap: wrap; }
@@ -230,7 +230,19 @@ dialog::backdrop { background: #261b3b58; }
 .note-tag { max-width: 190px; }
 .note-tag svg { width: 14px; height: 14px; }
 .edit-tag { background: transparent; }
-@media (max-width: 720px) {
-  .note-tag { max-width: 122px; }
-  .note-state { flex-wrap: wrap; }
-}
+
+.note-tags, .draft-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.note-tags:empty, .draft-tags:empty { display: none; }
+.note-tag-tools { flex-wrap: wrap; }
+.note-state { flex-wrap: wrap; }
+.note-tag { max-width: min(190px, 100%); }
+.note-tag > [data-icon] { flex-shrink: 0; }
+.draft-tags { gap: 7px; }
+.tag-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.tag-input-row .button { min-height: 36px; }
+.markdown .katex-display { overflow-x: auto; overflow-y: hidden; padding-block: 4px; }
+.markdown .katex { line-height: 1.2; }
+.markdown .formula-error { color: #983b58; }
+.markdown details { margin: .8em 0; padding: 8px 12px; border: 1px solid var(--divider); border-radius: 6px; }
+.markdown summary { cursor: pointer; font-weight: 650; }
+.markdown mark { padding: .08em .16em; background: #f9edb4; color: inherit; }

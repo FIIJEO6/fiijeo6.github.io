@@ -1,5 +1,6 @@
-import { backupFormat, displayTitle, findNote, markdownFilename, mergeNotes, newNote, normalizeTag, notePath, parentFolder, previousStorageKeys, readLibrary, serializeLibrary, starterLibrary, storageKey, tagKey, validFolderName, validTag } from './model.mjs'
+import { backupFormat, displayTitle, findNote, markdownFilename, mergeNotes, newNote, normalizeTag, notePath, parentFolder, previousStorageKeys, readLibrary, serializeLibrary, starterLibrary, storageKey, tagKey, uniqueTags, validFolderName, validTag } from './model.mjs'
 import { createGraph, graphData } from './graph.mjs'
+import { escapeHtml, renderMarkdown, wikiReferences } from './markdown.mjs'
 
 const icons = {
   tag: '<path d="M20 13 13 20a2 2 0 0 1-3 0L3 13V4h9l8 6a2 2 0 0 1 0 3Z"/><circle cx="7.5" cy="8" r="1"/>',
@@ -62,26 +63,6 @@ try {
 }
 if (!library.notes.some(note => note.id === library.active)) library.active = library.notes[0]?.id ?? null
 function activeNote() { return library.notes.find(note => note.id === library.active) }
-
-const parser = new window.marked.Marked({
-  renderer: { html(token) { return escapeHtml(token.text) } },
-  extensions: [{
-    name: 'wikilink',
-    level: 'inline',
-    start: text => text.indexOf('[['),
-    tokenizer(text) {
-      const match = /^\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]+?))?\]\]/.exec(text)
-      if (!match) return
-      return { type: 'wikilink', raw: match[0], target: match[1].trim(), label: match[2]?.trim() }
-    },
-    renderer(token) {
-      return '<a href="#" data-note-link="' + escapeHtml(token.target) + '">' + escapeHtml(token.label || token.target) + '</a>'
-    },
-  }],
-})
-function escapeHtml(text) {
-  return text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
-}
 
 function notify(message) { el('activity').textContent = message }
 function save() {
@@ -147,10 +128,11 @@ function folderTree(foldersByParent, notesByFolder, path = '') {
 function tagsInLibrary() {
   const groups = new Map()
   for (const note of library.notes) {
-    if (!note.tag) continue
-    const key = tagKey(note.tag)
-    if (!groups.has(key)) groups.set(key, { key, label: note.tag, count: 0 })
-    groups.get(key).count += 1
+    for (const label of note.tags) {
+      const key = tagKey(label)
+      if (!groups.has(key)) groups.set(key, { key, label, count: 0 })
+      groups.get(key).count += 1
+    }
   }
   return [...groups.values()].sort((a, b) => collator.compare(a.label, b.label))
 }
@@ -175,16 +157,20 @@ function refreshTags() {
   }))
 }
 function refreshNoteTag(note) {
-  const tag = note?.tag || ''
-  const chip = el('note-tag')
+  const tags = note?.tags || []
+  el('note-tags').replaceChildren(...tags.map(tag => {
+    const chip = document.createElement('button')
+    chip.className = 'note-tag'
+    chip.dataset.action = 'filter-note-tag'
+    chip.dataset.tag = tagKey(tag)
+    chip.title = '查看标签「' + tag + '」下的笔记'
+    chip.setAttribute('aria-label', chip.title)
+    chip.innerHTML = iconMarkup('tag') + '<span></span>'
+    chip.lastElementChild.textContent = tag
+    return chip
+  }))
   const edit = el('edit-tag')
-  chip.hidden = !tag
-  chip.title = tag ? '查看标签「' + tag + '」下的笔记' : ''
-  chip.setAttribute('aria-label', chip.title)
-  el('note-tag-label').textContent = tag
-  edit.innerHTML = tag ? iconMarkup('pen') : iconMarkup('tag') + '<span>添加标签</span>'
-  edit.title = tag ? '编辑标签' : '添加标签'
-  edit.setAttribute('aria-label', edit.title)
+  edit.innerHTML = iconMarkup(tags.length ? 'pen' : 'tag') + '<span>' + (tags.length ? '编辑标签' : '添加标签') + '</span>'
 }
 function filterByTag(key, fromNote = false) {
   searchInput.value = ''
@@ -203,8 +189,8 @@ function refreshList() {
   el('note-count').textContent = notes.length
   const rows = el('notes')
   if (query || selectedTag) {
-    const matches = notes.filter(note => (!selectedTag || tagKey(note.tag) === selectedTag)
-      && (notePath(note) + '\n' + note.body + '\n' + note.tag).toLocaleLowerCase().includes(query))
+    const matches = notes.filter(note => (!selectedTag || note.tags.some(tag => tagKey(tag) === selectedTag))
+      && (notePath(note) + '\n' + note.body + '\n' + note.tags.join('\n')).toLocaleLowerCase().includes(query))
     el('note-count').textContent = matches.length
     rows.replaceChildren(...matches.map(note => noteButton(note, true)))
   } else {
@@ -229,18 +215,11 @@ function refreshList() {
   }
 }
 
-function wikiReferences(note) {
-  const references = []
-  parser.walkTokens(parser.lexer(note.body), token => {
-    if (token.type === 'wikilink') references.push(token.target.split('#', 1)[0].trim())
-  })
-  return references
-}
 function refreshGraph() {
   if (!graphOpen) return
   const focused = graphScope === 'local' ? activeNote() : undefined
   el('graph-isolates').disabled = !!focused
-  const getLinks = note => wikiReferences(note)
+  const getLinks = note => wikiReferences(note.body)
     .map(reference => findNote(library.notes, reference, note)?.id)
   const graph = graphData(library.notes, getLinks, focused?.id, el('graph-isolates').checked)
   graphNotes = graph.notes
@@ -278,15 +257,7 @@ function updatePreview() {
     markdownPreview.innerHTML = '<p class="placeholder">写下内容后，这里会显示预览。</p>'
     return
   }
-  markdownPreview.innerHTML = window.DOMPurify.sanitize(parser.parse(bodyInput.value), {
-    ALLOW_DATA_ATTR: false, ADD_ATTR: ['data-note-link'], USE_PROFILES: { html: true },
-  })
-  for (const link of markdownPreview.querySelectorAll('a[href]:not([data-note-link])')) {
-    if (!link.getAttribute('href').startsWith('#')) {
-      link.target = '_blank'
-      link.rel = 'noopener noreferrer'
-    }
-  }
+  markdownPreview.replaceChildren(renderMarkdown(bodyInput.value))
 }
 function refreshMeta(note) {
   el('breadcrumb').textContent = graphOpen ? '关系图' : note ? notePath(note) : '笔记'
@@ -372,41 +343,82 @@ function showDialog(title, contents) {
 function editTagDialog() {
   const note = activeNote()
   if (!note) return
-  const suggestions = tagsInLibrary().map(({ label }) => '<option value="' + escapeHtml(label) + '"></option>').join('')
-  showDialog(note.tag ? '编辑标签' : '添加标签',
-    '<form id="tag-form" class="dialog-form"><label>标签名称<input name="tag" list="tag-suggestions" maxlength="40"'
-    + ' autocomplete="off" placeholder="例如：动态规划" value="' + escapeHtml(note.tag) + '"></label>'
-    + '<datalist id="tag-suggestions">' + suggestions + '</datalist><p class="form-error" role="status"></p>'
-    + '<div class="dialog-actions">' + (note.tag ? '<button class="button" type="button" data-action="remove-tag">移除标签</button>' : '')
-    + '<button class="primary" type="submit">保存标签</button></div></form>')
+  const suggestions = tagsInLibrary()
+  showDialog('编辑标签',
+    '<form id="tag-form" class="dialog-form"><div id="draft-tags" class="draft-tags" aria-label="已添加的标签"></div>'
+    + '<label for="tag-name">标签名称</label><div class="tag-input-row">'
+    + '<input id="tag-name" name="tag" list="tag-suggestions" autocomplete="off" placeholder="例如：动态规划，背包">'
+    + '<button class="button" type="submit">添加</button></div><datalist id="tag-suggestions"></datalist>'
+    + '<p class="form-error" role="status"></p><div class="dialog-actions">'
+    + '<button class="button" type="button" data-action="close">取消</button>'
+    + '<button id="save-tags" class="primary" type="button">保存标签</button></div></form>')
   const form = el('tag-form')
   const input = form.elements.namedItem('tag')
-  form.dataset.note = note.id
-  input.focus()
-  input.select()
+  const error = form.querySelector('.form-error')
+  const original = new Set(note.tags.map(tagKey))
+  let draft = [...note.tags]
+  function renderDraft() {
+    el('draft-tags').replaceChildren(...draft.map((tag, index) => {
+      const chip = document.createElement('button')
+      chip.className = 'note-tag'
+      chip.type = 'button'
+      chip.innerHTML = '<span></span>' + iconMarkup('x')
+      chip.firstElementChild.textContent = tag
+      chip.setAttribute('aria-label', '移除标签「' + tag + '」')
+      chip.addEventListener('click', () => {
+        draft.splice(index, 1)
+        renderDraft()
+        input.focus()
+      })
+      return chip
+    }))
+    const existing = new Set(draft.map(tagKey))
+    el('tag-suggestions').replaceChildren(...suggestions.filter(tag => !existing.has(tag.key)).map(({ label }) => {
+      const option = document.createElement('option')
+      option.value = label
+      return option
+    }))
+  }
+  function addDraft(required) {
+    const values = input.value.split(/[,，、]/u).map(normalizeTag).filter(Boolean)
+    if (!values.length) {
+      error.textContent = required ? '请输入标签名称。' : ''
+      return !required
+    }
+    if (values.some(tag => !validTag(tag))) {
+      error.textContent = '每个标签最多 40 个字符。'
+      return false
+    }
+    const labels = values.map(value => suggestions.find(tag => tag.key === tagKey(value))?.label || value)
+    draft = uniqueTags([...draft, ...labels])
+    input.value = ''
+    error.textContent = ''
+    renderDraft()
+    input.focus()
+    return true
+  }
   form.addEventListener('submit', event => {
     event.preventDefault()
-    const value = normalizeTag(input.value)
-    if (!value || !validTag(value)) {
-      form.querySelector('.form-error').textContent = '请输入标签名称。'
-      return
-    }
-    const existing = tagsInLibrary().find(tag => tag.key === tagKey(value))
-    updateTag(form.dataset.note, existing?.label || value)
+    addDraft(true)
   })
-}
-function updateTag(id, tag) {
-  const note = library.notes.find(note => note.id === id)
-  dialog.close()
-  if (!note) return
-  note.tag = tag
-  save()
-  refreshList()
-  if (note.id === library.active) {
-    refreshNoteTag(note)
-    el('edit-tag').focus()
-  }
-  notify(tag ? '已保存标签「' + tag + '」' : '已移除标签')
+  el('save-tags').addEventListener('click', () => {
+    if (!addDraft(false)) return
+    const current = library.notes.find(item => item.id === note.id)
+    dialog.close()
+    if (!current) return
+    const kept = new Set(draft.map(tagKey))
+    const local = current.tags.filter(tag => !original.has(tagKey(tag)) || kept.has(tagKey(tag)))
+    current.tags = uniqueTags([...local, ...draft.filter(tag => !original.has(tagKey(tag)))])
+    save()
+    refreshList()
+    if (current.id === library.active) {
+      refreshNoteTag(current)
+      el('edit-tag').focus()
+    }
+    notify('标签已保存')
+  })
+  renderDraft()
+  input.focus()
 }
 
 function folderMenu(path) {
@@ -536,8 +548,10 @@ async function importFiles(files) {
         const backup = readLibrary(await file.text())
         incoming.push(...backup.notes)
         backup.folders.forEach(folder => folders.add(folder))
-      } else if (/\.(md|markdown|txt)$/i.test(file.name)) {
-        incoming.push(newNote(file.name.replace(/\.(md|markdown|txt)$/i, ''), await file.text()))
+      } else if (/\.(md|markdown|txt|html?)$/i.test(file.name)) {
+        const text = await file.text()
+        const body = /\.html?$/i.test(file.name) ? (/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i.exec(text)?.[1] ?? text) : text
+        incoming.push(newNote(file.name.replace(/\.(md|markdown|txt|html?)$/i, ''), body))
       } else {
         failed.push(file.name)
       }
@@ -568,6 +582,7 @@ function format(name) {
   const formats = {
     heading: ['## ', '', '标题'], bold: ['**', '**', '加粗文字'],
     italic: ['*', '*', '斜体文字'], list: ['- ', '', '列表项'], link: ['[', '](https://)', '链接文字'],
+    math: ['$', '$', 'x^2 + y^2 = z^2'],
   }
   const [before, after, placeholder] = formats[name]
   const { selectionStart: start, selectionEnd: end } = bodyInput
@@ -645,9 +660,8 @@ document.addEventListener('click', event => {
     'zoom-out': () => graphs?.zoom(.8),
     'fit-graph': () => graphs?.fit(),
     'filter-tag': () => filterByTag(target.dataset.tag),
-    'filter-note-tag': () => filterByTag(tagKey(activeNote()?.tag), true),
+    'filter-note-tag': () => filterByTag(target.dataset.tag, true),
     'edit-tag': editTagDialog,
-    'remove-tag': () => updateTag(el('tag-form').dataset.note, ''),
     open: () => selectNote(library.notes.find(note => note.id === target.dataset.id)),
     mode: () => setMode(target.dataset.mode),
     import: () => el('files').click(),

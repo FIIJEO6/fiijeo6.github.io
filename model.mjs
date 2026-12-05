@@ -1,9 +1,9 @@
-export const storageKey = 'linjian.notes.v3'
-export const previousStorageKeys = ['linjian.notes.v2', 'linjian.notes.v1']
+export const storageKey = 'linjian.notes.v4'
+export const previousStorageKeys = ['linjian.notes.v3', 'linjian.notes.v2', 'linjian.notes.v1']
 export const backupFormat = 'linjian-notes'
 
 export function newNote(title = '', body = '', folder = '') {
-  return { id: crypto.randomUUID(), title, body, folder, tag: '', updated: Date.now() }
+  return { id: crypto.randomUUID(), title, body, folder, tags: [], updated: Date.now() }
 }
 
 export function displayTitle(note) {
@@ -61,9 +61,17 @@ export function tagKey(value) {
   return value?.toLowerCase() || ''
 }
 
+export function uniqueTags(tags) {
+  const values = new Map()
+  for (const tag of tags) {
+    if (!values.has(tagKey(tag))) values.set(tagKey(tag), tag)
+  }
+  return [...values.values()]
+}
+
 export function readLibrary(serialized) {
   const value = JSON.parse(serialized)
-  if (!value || value.format !== backupFormat || ![1, 2, 3].includes(value.version)
+  if (!value || value.format !== backupFormat || ![1, 2, 3, 4].includes(value.version)
       || !Array.isArray(value.notes) || !value.notes.every(isNote)
       || new Set(value.notes.map(note => note.id)).size !== value.notes.length) {
     throw new Error('备份格式无法识别')
@@ -76,17 +84,23 @@ export function readLibrary(serialized) {
       || (value.version >= 2 && value.notes.some(note => !known.has(note.folder)))) {
     throw new Error('备份中有缺失的文件夹')
   }
-  if (value.version === 3 && value.notes.some(note => !validTag(note.tag))) throw new Error('备份包含无效标签')
+  const tagsOf = note => value.version === 4 ? note.tags : value.version === 3 && note.tag ? [note.tag] : []
+  if (value.notes.some(note => {
+    const tags = tagsOf(note)
+    return !Array.isArray(tags) || !tags.every(tag => validTag(tag) && tag)
+  })) throw new Error('备份包含无效标签')
   return {
     active: typeof value.active === 'string' ? value.active : null,
     folders,
-    notes: value.notes.map(({ id, title, body, updated, folder, tag }) =>
-      ({ id, title, body, updated, folder: value.version === 1 ? '' : folder, tag: value.version === 3 ? tag : '' })),
+    notes: value.notes.map(note => {
+      const { id, title, body, updated, folder } = note
+      return { id, title, body, updated, folder: value.version === 1 ? '' : folder, tags: uniqueTags(tagsOf(note)) }
+    }),
   }
 }
 
 export function serializeLibrary(library) {
-  return JSON.stringify({ format: backupFormat, version: 3, ...library }, null, 2)
+  return JSON.stringify({ format: backupFormat, version: 4, ...library }, null, 2)
 }
 
 export function mergeNotes(notes, incoming) {
@@ -111,10 +125,9 @@ export function mergeNotes(notes, incoming) {
     }
     const identical = bodiesAt(copy.title)?.get(note.body)
     if (identical) {
-      if (!identical.tag && copy.tag) {
-        identical.tag = copy.tag
-        updatedTags += 1
-      }
+      const tags = uniqueTags([...identical.tags, ...copy.tags])
+      updatedTags += tags.length - identical.tags.length
+      identical.tags = tags
       continue
     }
     if (ids.has(copy.id)) copy.id = crypto.randomUUID()

@@ -7,9 +7,11 @@
   <meta name="description" content="打开即写的 Markdown 笔记网站，支持导入和导出。">
   <title>林间笔记</title>
   <link rel="icon" href="./icon.svg">
+  <link rel="stylesheet" href="./vendor/katex/katex.min.css">
   <link rel="stylesheet" href="./style.css">
   <script defer src="./vendor/marked.js"></script>
   <script defer src="./vendor/purify.js"></script>
+  <script defer src="./vendor/katex/katex.min.js"></script>
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -53,7 +55,7 @@
             <div class="note-state">
               <span id="save-state" role="status"><span data-icon="check"></span><span>已保存</span></span>
               <div class="note-tag-tools">
-                <button class="note-tag" id="note-tag" data-action="filter-note-tag" hidden><span data-icon="tag"></span><span id="note-tag-label"></span></button>
+                <div id="note-tags" class="note-tags" aria-label="当前笔记的标签"></div>
                 <button class="note-tag edit-tag" id="edit-tag" data-action="edit-tag"></button>
               </div>
             </div>
@@ -74,6 +76,7 @@
                 <button class="icon format" data-action="format" data-format="italic" title="斜体" aria-label="斜体"><em>I</em></button>
                 <button class="icon format" data-action="format" data-format="list" title="列表" aria-label="插入列表"><span data-icon="list"></span></button>
                 <button class="icon format" data-action="format" data-format="link" title="链接" aria-label="插入链接"><span data-icon="link"></span></button>
+                <button class="icon format" data-action="format" data-format="math" title="插入公式" aria-label="插入公式"><strong>∑</strong></button>
               </div>
             </div>
             <textarea id="body" aria-label="Markdown 正文" spellcheck="false" placeholder="写下你的想法…"></textarea>
@@ -118,7 +121,7 @@
       <footer class="statusbar"><span id="activity" role="status"></span><span id="characters"></span></footer>
     </main>
   </div>
-  <input id="files" type="file" accept=".md,.markdown,.txt,.json" multiple hidden>
+  <input id="files" type="file" accept=".md,.markdown,.txt,.html,.htm,.json" multiple hidden>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 </body>
 </html>
