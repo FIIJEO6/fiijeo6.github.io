@@ -177,6 +177,13 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; backg
   text-overflow: ellipsis;
 }
 #folder-title { margin: 0; overflow-wrap: anywhere; }
+.folder-title-button {
+  display: inline-flex; align-items: baseline; gap: .35em; max-width: 100%; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; text-align: left;
+}
+.folder-title-button > :first-child { min-width: 0; }
+.folder-title-button > [data-icon] { color: var(--accent); align-self: center; }
+.folder-title-button:hover { color: var(--accent); }
 #title::placeholder { color: var(--muted); opacity: 1; }
 .note-header :focus-visible, .graph-header :focus-visible { outline-color: #545799; }
 .note-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px 12px; margin-top: 17px; }

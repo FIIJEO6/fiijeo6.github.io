@@ -55,6 +55,8 @@ const graphOpen = page === 'graph'
 let articleId = page === 'article' ? params.get('id') : null
 let dirty = false
 let editConflict = false
+let folderSaveTimer
+let composing = false
 let openFolder = page === 'folder' ? params.get('path') ?? '' : ''
 let mode = mobile.matches ? 'edit' : 'split'
 const collapsedFolders = new Set()
@@ -395,7 +397,7 @@ function render() {
   el('breadcrumb-icon').innerHTML = svg(graphOpen ? 'network' : showingFolder ? 'folder' : 'file')
   titleInput.hidden = showingFolder
   el('folder-title').hidden = !showingFolder
-  el('folder-title').textContent = openFolder.split('/').at(-1)
+  el('folder-title-text').textContent = openFolder.split('/').at(-1)
   el('note-tag-tools').hidden = showingFolder || drafting
   titleInput.placeholder = drafting ? '新笔记标题' : '未命名笔记'
   if (!dirty) {
@@ -433,6 +435,8 @@ function expandFolder(path) {
   for (let folder = path; folder; folder = parentFolder(folder)) collapsedFolders.delete(folder)
 }
 function warnUnsaved(event) {
+  flushFolderSave()
+  if (!dirty) return
   event.preventDefault()
   event.returnValue = true
 }
@@ -440,6 +444,7 @@ function setDirty(value) {
   dirty = value
   if (dirty) window.addEventListener('beforeunload', warnUnsaved)
   else {
+    clearTimeout(folderSaveTimer)
     editConflict = false
     window.removeEventListener('beforeunload', warnUnsaved)
   }
@@ -465,6 +470,13 @@ function updateEditor() {
   titleInput.removeAttribute('aria-invalid')
   refreshMeta(note)
   updatePreview()
+  clearTimeout(folderSaveTimer)
+  if (openFolder && dirty && !editConflict && !composing) {
+    folderSaveTimer = setTimeout(flushFolderSave, 500)
+  }
+}
+function flushFolderSave() {
+  if (openFolder && dirty && !composing && !editConflict) saveEditor(true)
 }
 function syncLibrary(latest) {
   if (dirty && openFolder) {
@@ -477,7 +489,8 @@ function syncLibrary(latest) {
   }
   library = latest
 }
-function saveEditor() {
+function saveEditor(automatic = false) {
+  clearTimeout(folderSaveTimer)
   if (el('writing').hidden) return
   const drafting = page === 'newarticle'
   if (loadError) {
@@ -549,6 +562,10 @@ function saveEditor() {
     articleId = created.id
     expandFolder(created.folder)
     history.replaceState(null, '', pageUrl('article', { id: articleId }))
+  }
+  if (automatic) {
+    refreshSaveState()
+    return
   }
   render()
   notify(openFolder ? '已保存文件夹介绍' : '已保存笔记')
@@ -686,6 +703,20 @@ function folderForm(path, rename = false) {
       error.textContent = '请输入有效的文件夹名称。'
       return
     }
+    if (rename && dirty && (openFolder === path || openFolder.startsWith(path + '/'))) {
+      flushFolderSave()
+      if (dirty) {
+        error.textContent = '请先保存文件夹介绍，再重命名。'
+        return
+      }
+    }
+    try {
+      const raw = localStorage.getItem(storageKey)
+      if (raw) syncLibrary(readLibrary(raw))
+    } catch {
+      error.textContent = '无法读取最新的文件夹，请稍后重试。'
+      return
+    }
     if (parent && !library.folders.includes(parent)) {
       error.textContent = '此位置已不存在。'
       return
@@ -701,11 +732,17 @@ function folderForm(path, rename = false) {
     }
     if (rename) {
       const rewrite = folder => folder === path || folder.startsWith(path + '/') ? next + folder.slice(path.length) : folder
-      library.folders = library.folders.map(rewrite)
-      for (const note of library.notes) note.folder = rewrite(note.folder)
       const descriptions = Object.create(null)
       for (const [folder, body] of Object.entries(library.folderDescriptions)) descriptions[rewrite(folder)] = body
-      library.folderDescriptions = descriptions
+      const renamed = {
+        ...library, folders: library.folders.map(rewrite), folderDescriptions: descriptions,
+        notes: library.notes.map(note => ({ ...note, folder: rewrite(note.folder) })),
+      }
+      if (!save(renamed)) {
+        error.textContent = '无法保存文件夹名称，请重试。'
+        return
+      }
+      library = renamed
       const currentPath = rewrite(openFolder)
       if (currentPath !== openFolder) {
         openFolder = currentPath
@@ -714,10 +751,16 @@ function folderForm(path, rename = false) {
       const collapsed = [...collapsedFolders].map(rewrite)
       collapsedFolders.clear()
       collapsed.forEach(folder => collapsedFolders.add(folder))
-    } else library.folders.push(next)
+    } else {
+      const created = { ...library, folders: [...library.folders, next] }
+      if (!save(created)) {
+        error.textContent = '无法保存新文件夹，请重试。'
+        return
+      }
+      library = created
+    }
     expandFolder(next)
     searchInput.value = ''
-    save()
     dialog.close()
     render()
     notify(rename ? '已重命名文件夹' : '已新建文件夹')
@@ -892,6 +935,7 @@ document.addEventListener('click', event => {
     'new-in-folder': () => location.assign(pageUrl('newarticle', { folder: dialogFolder })),
     'new-subfolder': () => folderForm(dialogFolder),
     'rename-folder': () => folderForm(dialogFolder, true),
+    'rename-open-folder': () => folderForm(openFolder, true),
     'delete-folder': () => removeEmptyFolder(),
     'confirm-delete-folder': () => removeEmptyFolder(true),
     move: moveDialog,
@@ -901,7 +945,7 @@ document.addEventListener('click', event => {
     'edit-tag': editTagDialog,
     'syntax-guide': showSyntaxGuide,
     mode: () => setMode(target.dataset.mode),
-    'save-editor': saveEditor,
+    'save-editor': () => saveEditor(),
     import: () => el('files').click(),
     export: () => showDialog('导出笔记', '<div class="dialog-options">'
       + (page === 'article' && activeNote() ? '<button class="button" data-action="export-markdown">' + iconMarkup('file') + '当前笔记（.md）</button>' : '')
@@ -920,6 +964,17 @@ document.addEventListener('click', event => {
 })
 titleInput.addEventListener('input', updateEditor)
 bodyInput.addEventListener('input', updateEditor)
+bodyInput.addEventListener('compositionstart', () => {
+  composing = true
+  clearTimeout(folderSaveTimer)
+})
+bodyInput.addEventListener('compositionend', () => {
+  composing = false
+  updateEditor()
+})
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushFolderSave()
+})
 searchInput.addEventListener('input', refreshList)
 el('site-search').addEventListener('submit', event => {
   event.preventDefault()
