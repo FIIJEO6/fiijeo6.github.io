@@ -61,7 +61,7 @@ let autosaveTimer
 let composing = false
 let openFolder = page === 'folder' ? params.get('path') ?? '' : ''
 let mode = mobile.matches ? 'edit' : 'split'
-const collapsedFolders = new Set()
+const expandedFolders = new Set()
 const selectedTag = page === 'tags' ? tagKey(params.get('tag')) : ''
 searchInput.value = params.get('q') ?? ''
 let graphs
@@ -85,7 +85,9 @@ try {
 if (!library.notes.some(note => note.id === library.active)) library.active = library.notes[0]?.id ?? null
 const draftFolder = library.folders.includes(params.get('folder')) ? params.get('folder') : ''
 if (page === 'tags') el('catalog-tags').parentElement.prepend(el('catalog-tags'))
-expandFolder(openFolder || activeNote()?.folder)
+if (library.folders.includes(openFolder)) {
+  for (let folder = openFolder; folder; folder = parentFolder(folder)) expandedFolders.add(folder)
+}
 function activeNote() {
   return library.notes.find(note => note.id === currentNoteId())
 }
@@ -146,7 +148,7 @@ function folderTree(foldersByParent, notesByFolder, path = '') {
       + '<button class="icon folder-more" data-action="folder-menu" title="文件夹操作">' + iconMarkup('more') + '</button>'
     const [toggle, open, more] = line.children
     const name = folder.split('/').at(-1)
-    const expanded = !collapsedFolders.has(folder)
+    const expanded = expandedFolders.has(folder)
     toggle.dataset.path = more.dataset.path = folder
     open.href = pageUrl('folder', { path: folder })
     toggle.setAttribute('aria-expanded', String(expanded))
@@ -433,9 +435,6 @@ function selectNote(note) {
   if (!note) return
   location.assign(pageUrl('article', { id: note.id }))
 }
-function expandFolder(path) {
-  for (let folder = path; folder; folder = parentFolder(folder)) collapsedFolders.delete(folder)
-}
 function warnUnsaved(event) {
   flushAutosave()
   if (!dirty) return
@@ -574,7 +573,6 @@ function saveEditor(automatic = false) {
   if (created) {
     page = 'article'
     articleId = created.id
-    expandFolder(created.folder)
     history.replaceState(null, '', pageUrl('article', { id: articleId }))
   }
   if (automatic) {
@@ -733,10 +731,9 @@ function finishFolderRename(path, next) {
     openFolder = currentPath
     history.replaceState(null, '', pageUrl('folder', { path: openFolder }))
   }
-  const collapsed = [...collapsedFolders].map(folder => renamedFolder(folder, path, next))
-  collapsedFolders.clear()
-  collapsed.forEach(folder => collapsedFolders.add(folder))
-  expandFolder(next)
+  const expanded = [...expandedFolders].map(folder => renamedFolder(folder, path, next))
+  expandedFolders.clear()
+  expanded.forEach(folder => expandedFolders.add(folder))
 }
 function folderForm(path, rename = false) {
   const initialName = rename ? folderName(path) : ''
@@ -795,7 +792,6 @@ function folderForm(path, rename = false) {
       }
       library = created
     }
-    expandFolder(next)
     searchInput.value = ''
     dialog.close()
     render()
@@ -819,7 +815,7 @@ function removeEmptyFolder(confirmed = false) {
   const next = { ...library, folders: library.folders.filter(folder => folder !== path), folderDescriptions }
   if (!save(next)) return
   library = next
-  collapsedFolders.delete(path)
+  expandedFolders.delete(path)
   dialog.close()
   if (openFolder === path) {
     setDirty(false)
@@ -852,7 +848,6 @@ function moveDialog() {
       return
     }
     note.folder = folder
-    expandFolder(folder)
     save()
     dialog.close()
     render()
@@ -961,8 +956,11 @@ document.addEventListener('click', event => {
     'folder-menu': () => folderMenu(target.dataset.path),
     'toggle-folder': () => {
       const path = target.dataset.path
-      if (collapsedFolders.has(path)) collapsedFolders.delete(path)
-      else collapsedFolders.add(path)
+      if (expandedFolders.delete(path)) {
+        for (const folder of expandedFolders) {
+          if (folder.startsWith(path + '/')) expandedFolders.delete(folder)
+        }
+      } else expandedFolders.add(path)
       refreshList()
       const folderButton = [...el('notes').querySelectorAll('[data-action="toggle-folder"]')]
         .find(button => button.dataset.path === path)
